@@ -12,6 +12,7 @@ interface Profile {
   stripe_customer_id: string | null;
   subscription_tier: "free" | "pro" | "team";
   subscription_status: string;
+  notifications_enabled: boolean;
   created_at: string;
   updated_at: string;
   invite_code: string | null;
@@ -47,6 +48,7 @@ const MOCK_PROFILE: Profile = {
   stripe_customer_id: null,
   subscription_tier: "free",
   subscription_status: "inactive",
+  notifications_enabled: true,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   invite_code: "OP-0000-MAYA",
@@ -86,6 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         stripe_customer_id: null,
         subscription_tier: "free",
         subscription_status: "inactive",
+        notifications_enabled: true,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
         invite_code: null,

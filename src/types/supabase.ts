@@ -18,6 +18,7 @@ export interface Database {
           stripe_customer_id: string | null
           subscription_tier: "free" | "pro" | "team"
           subscription_status: string
+          notifications_enabled: boolean
           created_at: string
           updated_at: string
         }
@@ -29,6 +30,7 @@ export interface Database {
           stripe_customer_id?: string | null
           subscription_tier?: "free" | "pro" | "team"
           subscription_status?: string
+          notifications_enabled?: boolean
           created_at?: string
           updated_at?: string
         }
@@ -40,10 +42,42 @@ export interface Database {
           stripe_customer_id?: string | null
           subscription_tier?: "free" | "pro" | "team"
           subscription_status?: string
+          notifications_enabled?: boolean
           created_at?: string
           updated_at?: string
         }
         Relationships: []
+      }
+      notification_logs: {
+        Row: {
+          id: string
+          user_id: string
+          notification_type: "morning" | "midday" | "evening"
+          sent_date: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          notification_type: "morning" | "midday" | "evening"
+          sent_date?: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          notification_type?: "morning" | "midday" | "evening"
+          sent_date?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_logs_user_id_fkey"
+            columns: ["user_id"]
+            referencedRelation: "profiles"
+            referencedSource: "public"
+          }
+        ]
       }
       goals: {
         Row: {

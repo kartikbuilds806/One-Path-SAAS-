@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
-import { Settings, User, Globe, CreditCard, Shield, Check, RefreshCw } from "lucide-react";
+import { User, Globe, CreditCard, Bell, BellOff, Check, RefreshCw } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
@@ -12,6 +12,7 @@ export default function SettingsPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [timezone, setTimezone] = useState("UTC");
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -20,6 +21,7 @@ export default function SettingsPage() {
     if (profile) {
       setName(profile.name || "");
       setTimezone(profile.timezone || "UTC");
+      setNotificationsEnabled(profile.notifications_enabled ?? true);
     }
     if (user) {
       setEmail(user.email || "");
@@ -46,7 +48,7 @@ export default function SettingsPage() {
     try {
       const { error } = await (supabase as any)
         .from("profiles")
-        .update({ name, timezone })
+        .update({ name, timezone, notifications_enabled: notificationsEnabled })
         .eq("id", user.id);
 
       if (error) throw error;
@@ -137,6 +139,39 @@ export default function SettingsPage() {
                   <p className="text-[9px] text-txt-secondary leading-relaxed mt-1">
                     This timezone controls daily reminder crons. Checks run every 15-30 mins to identify if your local clock hits 9:00 PM.
                   </p>
+                </div>
+
+                {/* Notifications Toggle */}
+                <div className="pt-2 border-t border-border-line/40">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      {notificationsEnabled
+                        ? <Bell className="w-4 h-4 text-focus mt-0.5 shrink-0" />
+                        : <BellOff className="w-4 h-4 text-txt-secondary mt-0.5 shrink-0" />}
+                      <div>
+                        <p className="text-[10px] font-bold text-txt-primary uppercase tracking-wider">Email Notifications</p>
+                        <p className="text-[9px] text-txt-secondary leading-relaxed mt-0.5">
+                          Receive morning intention, midday check-in, and evening reflection emails.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="notifications-toggle"
+                      role="switch"
+                      aria-checked={notificationsEnabled}
+                      onClick={() => setNotificationsEnabled((v) => !v)}
+                      className={`relative shrink-0 w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-focus/40 ${
+                        notificationsEnabled ? "bg-focus" : "bg-border-line"
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-transform duration-200 ${
+                          notificationsEnabled ? "translate-x-4" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
 
