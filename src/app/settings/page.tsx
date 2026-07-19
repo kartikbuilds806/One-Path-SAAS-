@@ -1,0 +1,213 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import Sidebar from "@/components/Sidebar";
+import { Settings, User, Globe, CreditCard, Shield, Check, RefreshCw } from "lucide-react";
+import { motion } from "framer-motion";
+import { useAuth } from "@/context/AuthContext";
+import { supabase } from "@/lib/supabase";
+
+export default function SettingsPage() {
+  const { user, profile, refreshProfile } = useAuth();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [timezone, setTimezone] = useState("UTC");
+  const [isSaved, setIsSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Sync state with profile data
+  useEffect(() => {
+    if (profile) {
+      setName(profile.name || "");
+      setTimezone(profile.timezone || "UTC");
+    }
+    if (user) {
+      setEmail(user.email || "");
+    }
+  }, [profile, user]);
+
+  // Detect local IANA timezone if not already set in profile
+  useEffect(() => {
+    if (profile && !profile.timezone) {
+      try {
+        const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        setTimezone(localTimezone);
+      } catch (e) {
+        console.warn("Timezone detection failed, defaulting to UTC");
+      }
+    }
+  }, [profile]);
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setIsSaving(true);
+    try {
+      const { error } = await (supabase as any)
+        .from("profiles")
+        .update({ name, timezone })
+        .eq("id", user.id);
+
+      if (error) throw error;
+      
+      await refreshProfile();
+      setIsSaved(true);
+      setTimeout(() => setIsSaved(false), 2500);
+    } catch (err: any) {
+      console.error("Error saving settings:", err.message);
+      alert("Error saving settings: " + err.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUpgradeClick = () => {
+    alert("Redirecting to Stripe subscription portal...");
+  };
+
+  const isPro = profile?.subscription_tier === "pro" || profile?.subscription_tier === "team";
+
+  return (
+    <div className="flex bg-bg-base min-h-screen text-txt-primary">
+      {/* Sidebar */}
+      <Sidebar />
+
+      {/* Main Content */}
+      <main className="flex-1 overflow-y-auto px-8 py-10 space-y-8">
+        
+        {/* Header */}
+        <section className="border-b border-border-line/60 pb-6">
+          <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Console Settings</span>
+          <h1 className="font-heading text-2xl font-extrabold text-txt-primary tracking-tight mt-1">Settings</h1>
+          <p className="text-xs text-txt-secondary mt-1">Manage your console parameters, IANA local timezone offset, and Stripe billing subscriptions.</p>
+        </section>
+
+        {/* Configuration cards split */}
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start max-w-4xl">
+          
+          {/* Main Account details form */}
+          <div className="md:col-span-7 space-y-6">
+            <form onSubmit={handleSaveSettings} className="bg-card border border-border-line rounded-xl p-6 shadow-premium space-y-6">
+              <div className="flex items-center gap-2 pb-3 border-b border-border-line/60">
+                <User className="w-4 h-4 text-focus" />
+                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Account Information</span>
+              </div>
+
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Full Name</label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Email Address</label>
+                  <input
+                    type="email"
+                    value={email}
+                    readOnly
+                    disabled
+                    required
+                    className="w-full px-3 py-2 bg-bg-base/50 border border-border-line rounded-lg text-txt-secondary cursor-not-allowed text-xs font-semibold"
+                  />
+                </div>
+
+                {/* Timezone Settings */}
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex justify-between items-center">
+                    <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-txt-secondary" />
+                      IANA Target Timezone
+                    </label>
+                    <span className="text-[8px] bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono font-bold">Auto Detected</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-mono font-semibold"
+                  />
+                  <p className="text-[9px] text-txt-secondary leading-relaxed mt-1">
+                    This timezone controls daily reminder crons. Checks run every 15-30 mins to identify if your local clock hits 9:00 PM.
+                  </p>
+                </div>
+              </div>
+
+              {/* Submit panel */}
+              <div className="flex items-center justify-between pt-4 border-t border-border-line/60 gap-4">
+                <span className="text-[10px] text-txt-secondary">Pressing save commits changes immediately.</span>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-4 py-2 bg-txt-primary text-bg-base font-semibold text-xs rounded-lg hover:opacity-90 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+                >
+                  {isSaved ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-focus" />
+                      <span>Changes Saved</span>
+                    </>
+                  ) : isSaving ? (
+                    <span>Saving...</span>
+                  ) : (
+                    <span>Save Preferences</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Stripe Billing & Subscriptions Card */}
+          <div className="md:col-span-5 space-y-6">
+            <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-5">
+              <div className="flex items-center gap-2 pb-3 border-b border-border-line/60">
+                <CreditCard className="w-4 h-4 text-focus" />
+                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Subscription & Billing</span>
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs text-txt-secondary font-semibold">Active Plan:</span>
+                  <span className="text-[9px] font-extrabold bg-focus/15 text-focus px-2 py-0.5 rounded-full uppercase tracking-wider font-mono">
+                    {profile?.subscription_tier === "pro"
+                      ? "Focus Pro"
+                      : profile?.subscription_tier === "team"
+                      ? "Focus Team"
+                      : "Explorer (Free)"}
+                  </span>
+                </div>
+
+                <div className="bg-bg-base border border-border-line rounded-lg p-4 text-[10px] text-txt-secondary leading-relaxed space-y-2">
+                  <p className="font-semibold text-txt-primary">Explorer Plan Features:</p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>Set 1 goal at a time</li>
+                    <li>Basic streak tracking metrics</li>
+                    <li>Standard stats visualization</li>
+                  </ul>
+                </div>
+
+                {/* Billing upgrade button */}
+                <button
+                  onClick={handleUpgradeClick}
+                  disabled={isPro}
+                  className="w-full py-2.5 bg-focus text-white font-semibold text-xs rounded-lg hover:bg-focus/90 transition-all cursor-pointer shadow-sm shadow-focus/25 flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {isPro ? "Plan Active" : "Upgrade to Focus Pro ($9/mo)"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </section>
+
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,768 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import Sidebar from "@/components/Sidebar";
+import { motion, AnimatePresence } from "framer-motion";
+import { Flame, Activity, Calendar, Clock, Plus, LogOut, CheckCircle2, ChevronRight, X, HelpCircle, AlertTriangle } from "lucide-react";
+import canvasConfetti from "canvas-confetti";
+import { useAuth } from "@/context/AuthContext";
+import { supabase } from "@/lib/supabase";
+
+interface DayLog {
+  dateStr: string;
+  status: "focus" | "distraction" | "missed" | "empty";
+  actionText: string;
+}
+
+interface Goal {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string;
+  target_date: string;
+  pillars: string[];
+  status: "active" | "completed" | "abandoned";
+  created_at: string;
+}
+
+export default function Dashboard() {
+  const { user, loading: authLoading } = useAuth();
+  
+  const [goal, setGoal] = useState<Goal | null>(null);
+  const [logs, setLogs] = useState<DayLog[]>([]);
+  const [loadingGoal, setLoadingGoal] = useState(true);
+
+  // Modal displays
+  const [showLogModal, setShowLogModal] = useState(false);
+  const [showAbandonModal, setShowAbandonModal] = useState(false);
+  
+  // Log form states
+  const [logStatus, setLogStatus] = useState<"focus" | "distraction" | "missed">("focus");
+  const [logActionText, setLogActionText] = useState("");
+  
+  // Abandon form states
+  const [abandonReason, setAbandonReason] = useState("");
+  const [abandonLesson, setAbandonLesson] = useState("");
+
+  // Goal Creation form states
+  const [newTitle, setNewTitle] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newTargetDate, setNewTargetDate] = useState("");
+  const [pillar1, setPillar1] = useState("");
+  const [pillar2, setPillar2] = useState("");
+  const [pillar3, setPillar3] = useState("");
+  const [creatingGoal, setCreatingGoal] = useState(false);
+
+  const fetchActiveGoal = async () => {
+    if (!user) return;
+    try {
+      const { data, error } = await (supabase as any)
+        .from("goals")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .maybeSingle();
+
+      if (error) throw error;
+      setGoal(data as any);
+      if (data) {
+        await fetchLogs((data as any).id);
+      }
+    } catch (err: any) {
+      console.error("Error fetching active goal:", err.message);
+    } finally {
+      setLoadingGoal(false);
+    }
+  };
+
+  const fetchLogs = async (goalId: string) => {
+    if (!user) return;
+    try {
+      const { data, error } = await (supabase as any)
+        .from("daily_logs")
+        .select("*")
+        .eq("goal_id", goalId)
+        .order("date", { ascending: true });
+
+      if (error) throw error;
+
+      const today = new Date();
+      const initialLogs: DayLog[] = [];
+      const dbLogsMap = new Map<string, any>();
+      
+      if (data) {
+        (data as any[]).forEach((log) => {
+          dbLogsMap.set(log.date, log);
+        });
+      }
+
+      // Generate grid of 365 days ending today
+      for (let i = 364; i >= 0; i--) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - i);
+        const dateStr = d.toISOString().split("T")[0];
+        
+        const dbLog = dbLogsMap.get(dateStr);
+        if (dbLog) {
+          initialLogs.push({
+            dateStr,
+            status: dbLog.status,
+            actionText: dbLog.action_text || "",
+          });
+        } else {
+          initialLogs.push({
+            dateStr,
+            status: "empty",
+            actionText: "",
+          });
+        }
+      }
+      setLogs(initialLogs);
+    } catch (err: any) {
+      console.error("Error fetching logs:", err.message);
+    }
+  };
+
+  useEffect(() => {
+    if (!authLoading) {
+      if (user) {
+        fetchActiveGoal();
+      } else {
+        setLoadingGoal(false);
+      }
+    }
+  }, [user, authLoading]);
+
+  // Compute metrics
+  const totalLogged = logs.filter((l) => l.status !== "empty").length;
+  const focusDays = logs.filter((l) => l.status === "focus").length;
+  const consistency = totalLogged > 0 ? Math.round((focusDays / totalLogged) * 100) : 0;
+
+  // Calculate current streak of consecutive focus days
+  const calculateStreak = (logsArray: DayLog[]) => {
+    let currentStreak = 0;
+    const todayStr = new Date().toISOString().split("T")[0];
+    const yesterdayStr = new Date(Date.now() - 86400000).toISOString().split("T")[0];
+    
+    const nonEmptyLogs = logsArray.filter(l => l.status !== "empty");
+    const sortedLogs = [...nonEmptyLogs].sort((a, b) => b.dateStr.localeCompare(a.dateStr));
+    
+    if (sortedLogs.length === 0) return 0;
+    
+    const todayLog = sortedLogs.find(l => l.dateStr === todayStr);
+    const yesterdayLog = sortedLogs.find(l => l.dateStr === yesterdayStr);
+    
+    let startDateIndex = -1;
+    
+    if (todayLog) {
+      if (todayLog.status !== "focus") {
+        return 0; // Today breaks the streak
+      }
+      startDateIndex = sortedLogs.indexOf(todayLog);
+    } else if (yesterdayLog) {
+      if (yesterdayLog.status !== "focus") {
+        return 0; // Yesterday broke the streak
+      }
+      startDateIndex = sortedLogs.indexOf(yesterdayLog);
+    } else {
+      return 0; // No logs today or yesterday
+    }
+    
+    if (startDateIndex === -1) return 0;
+
+    let expectedDate = new Date(sortedLogs[startDateIndex].dateStr);
+    
+    for (let i = startDateIndex; i < sortedLogs.length; i++) {
+      const log = sortedLogs[i];
+      const logDate = new Date(log.dateStr);
+      
+      const diffTime = Math.abs(expectedDate.getTime() - logDate.getTime());
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      
+      if (diffDays > 1 && i > startDateIndex) {
+        break; // Gap in log dates breaks streak
+      }
+      
+      if (log.status === "focus") {
+        currentStreak++;
+        expectedDate = logDate;
+      } else {
+        break; // Missed/Distraction breaks streak
+      }
+    }
+    
+    return currentStreak;
+  };
+
+  const streak = calculateStreak(logs);
+
+  const daysActive = goal ? Math.max(1, Math.ceil((Date.now() - new Date(goal.created_at).getTime()) / (1000 * 60 * 60 * 24))) : 0;
+  const daysRemaining = goal ? Math.max(0, Math.ceil((new Date(goal.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+
+  // Handle today's log submission (INSERT if empty, UPDATE if already exists for date = CURRENT_DATE)
+  const handleLogSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!logActionText || !goal || !user) return;
+
+    const todayStr = new Date().toISOString().split("T")[0];
+
+    try {
+      // Check if today's log already exists
+      const { data: existingLog, error: checkError } = await (supabase as any)
+        .from("daily_logs")
+        .select("*")
+        .eq("goal_id", goal.id)
+        .eq("date", todayStr)
+        .maybeSingle();
+
+      if (checkError) throw checkError;
+
+      let saveError = null;
+
+      if (existingLog) {
+        // UPDATE existing log
+        const { error } = await (supabase as any)
+          .from("daily_logs")
+          .update({
+            status: logStatus,
+            action_text: logActionText,
+          })
+          .eq("id", existingLog.id);
+        saveError = error;
+      } else {
+        // INSERT new log
+        const { error } = await (supabase as any)
+          .from("daily_logs")
+          .insert({
+            goal_id: goal.id,
+            user_id: user.id,
+            date: todayStr,
+            status: logStatus,
+            action_text: logActionText,
+          });
+        saveError = error;
+      }
+
+      if (saveError) throw saveError;
+
+      if (logStatus === "focus") {
+        canvasConfetti({
+          particleCount: 80,
+          spread: 60,
+          origin: { y: 0.8 },
+        });
+      }
+
+      setShowLogModal(false);
+      setLogActionText("");
+      await fetchLogs(goal.id);
+    } catch (err: any) {
+      console.error("Error saving log:", err.message);
+      alert("Error saving log: " + err.message);
+    }
+  };
+
+  // Handle goal abandonment
+  const handleAbandonSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!goal || !user) return;
+
+    try {
+      const { error } = await (supabase as any)
+        .from("goals")
+        .update({
+          status: "abandoned",
+          abandonment_reason: abandonReason,
+          lesson_learned: abandonLesson,
+        })
+        .eq("id", goal.id);
+
+      if (error) throw error;
+
+      setShowAbandonModal(false);
+      setGoal(null);
+      setLogs([]);
+      setAbandonReason("");
+      setAbandonLesson("");
+    } catch (err: any) {
+      console.error("Error abandoning goal:", err.message);
+      alert("Error abandoning goal: " + err.message);
+    }
+  };
+
+  // Create new active goal
+  const handleGoalCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (!pillar1 || !pillar2 || !pillar3) {
+      alert("Please provide three key pillars.");
+      return;
+    }
+
+    setCreatingGoal(true);
+    try {
+      const { data, error } = await (supabase as any)
+        .from("goals")
+        .insert({
+          user_id: user.id,
+          title: newTitle,
+          description: newDescription,
+          target_date: new Date(newTargetDate).toISOString(),
+          pillars: [pillar1.trim(), pillar2.trim(), pillar3.trim()],
+          status: "active",
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setGoal(data as any);
+      setNewTitle("");
+      setNewDescription("");
+      setNewTargetDate("");
+      setPillar1("");
+      setPillar2("");
+      setPillar3("");
+      await fetchLogs(data.id);
+    } catch (err: any) {
+      console.error("Error creating goal:", err.message);
+      alert("Error creating goal: " + err.message);
+    } finally {
+      setCreatingGoal(false);
+    }
+  };
+
+  if (authLoading || loadingGoal) {
+    return (
+      <div className="flex bg-bg-base min-h-screen text-txt-primary">
+        <Sidebar />
+        <main className="flex-1 flex items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-8 h-8 border-2 border-focus border-t-transparent rounded-full animate-spin" />
+            <span className="text-xs font-semibold tracking-wider text-txt-secondary uppercase">Syncing Dashboard Console...</span>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex bg-bg-base min-h-screen text-txt-primary">
+      {/* Navigation Sidebar */}
+      <Sidebar />
+
+      {/* Main Workspace Frame */}
+      <main className="flex-1 overflow-y-auto px-8 py-10 space-y-8">
+        {!goal ? (
+          /* SETUP ACTIVE GOAL PATH WIZARD */
+          <section className="max-w-xl mx-auto space-y-6 pt-6">
+            <div className="text-center space-y-2">
+              <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Setup Terminal</span>
+              <h1 className="font-heading text-2xl font-extrabold tracking-tight">Lock Your Goal Path</h1>
+              <p className="text-xs text-txt-secondary">
+                You can only walk one path at a time. Define your active goal and exactly three action pillars to commit.
+              </p>
+            </div>
+
+            <form onSubmit={handleGoalCreateSubmit} className="bg-card border border-border-line rounded-xl p-6 shadow-premium space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Goal Title</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Master Rust Backend Architecture"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Description</label>
+                <textarea
+                  required
+                  placeholder="What does success look like?"
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  rows={2}
+                  className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Target Date</label>
+                <input
+                  type="date"
+                  required
+                  value={newTargetDate}
+                  onChange={(e) => setNewTargetDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-mono"
+                />
+              </div>
+
+              <div className="space-y-2.5 pt-2 border-t border-border-line/60">
+                <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Three Daily Action Pillars</span>
+                
+                <input
+                  type="text"
+                  required
+                  placeholder="Pillar 1: Code Rust endpoints 2 hours daily"
+                  value={pillar1}
+                  onChange={(e) => setPillar1(e.target.value)}
+                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Pillar 2: Read 1 chapter of Rust programming book"
+                  value={pillar2}
+                  onChange={(e) => setPillar2(e.target.value)}
+                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Pillar 3: Write 3 integration tests for API handlers"
+                  value={pillar3}
+                  onChange={(e) => setPillar3(e.target.value)}
+                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={creatingGoal}
+                className="w-full py-2.5 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50 mt-4"
+              >
+                {creatingGoal ? "Initializing Path..." : "Lock Focus Path"}
+              </button>
+            </form>
+          </section>
+        ) : (
+          /* ACTIVE FOCUS PANEL BOARD */
+          <>
+            {/* Console Header Bar */}
+            <section className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-border-line/60 pb-6 gap-4">
+              <div>
+                <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Active Path Terminal</span>
+                <h1 className="font-heading text-2xl font-extrabold text-txt-primary tracking-tight mt-1">{goal.title}</h1>
+                <p className="text-xs text-txt-secondary mt-1">"{goal.description}"</p>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setShowLogModal(true)}
+                  className="px-4 py-2 bg-focus text-white font-semibold text-xs rounded-lg hover:bg-focus/90 transition-all shadow-sm shadow-focus/25 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Log Today</span>
+                </button>
+                <button
+                  onClick={() => setShowAbandonModal(true)}
+                  className="px-4 py-2 border border-border-line hover:bg-missed/10 text-txt-secondary hover:text-missed font-semibold text-xs rounded-lg transition-all cursor-pointer flex items-center gap-1.5"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Abandon</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Dashboard grid stats */}
+            <section className="grid grid-cols-1 md:grid-cols-4 gap-5">
+              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
+                <div className="flex justify-between items-center text-focus">
+                  <Flame className="w-5 h-5" />
+                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Streak</span>
+                </div>
+                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Current Focus Streak</span>
+                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{streak} days</span>
+              </div>
+
+              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
+                <div className="flex justify-between items-center text-focus">
+                  <Activity className="w-5 h-5" />
+                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Efficiency</span>
+                </div>
+                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Focus Consistency</span>
+                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{consistency}%</span>
+              </div>
+
+              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
+                <div className="flex justify-between items-center text-focus">
+                  <Calendar className="w-5 h-5" />
+                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Activity</span>
+                </div>
+                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Total Actions Logged</span>
+                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{totalLogged} days</span>
+              </div>
+
+              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
+                <div className="flex justify-between items-center text-focus">
+                  <Clock className="w-5 h-5" />
+                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Countdown</span>
+                </div>
+                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Days Active / Remaining</span>
+                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{daysActive} / {daysRemaining} d</span>
+              </div>
+            </section>
+
+            {/* Core Layout split */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              
+              {/* Left panel: Heatmap and Pillars */}
+              <div className="lg:col-span-8 space-y-8">
+                
+                {/* Heatmap Section */}
+                <div className="bg-card border border-border-line rounded-xl p-6 shadow-premium space-y-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Annual Path Heatmap</span>
+                    <span className="text-[10px] font-mono text-txt-secondary">365 Days Grid</span>
+                  </div>
+                  
+                  {/* Heatmap grid */}
+                  <div className="grid grid-cols-52 gap-1.5 overflow-x-auto pb-2">
+                    {logs.map((log, i) => {
+                      let bgClass = "bg-bg-base hover:bg-border-line border border-border-line/20";
+                      if (log.status === "focus") bgClass = "bg-focus border border-focus/25 shadow-sm shadow-focus/10";
+                      else if (log.status === "distraction") bgClass = "bg-distraction border border-distraction/25 shadow-sm shadow-distraction/10";
+                      else if (log.status === "missed") bgClass = "bg-missed border border-missed/25 shadow-sm shadow-missed/10";
+
+                      return (
+                        <div
+                          key={i}
+                          className={`aspect-square w-3.5 rounded transition-all cursor-pointer ${bgClass}`}
+                          title={`Date: ${log.dateStr} | Status: ${log.status}`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Heatmap legend */}
+                  <div className="flex justify-end items-center gap-4 text-[10px] text-txt-secondary pt-2 border-t border-border-line/40">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded bg-focus inline-block" />
+                      <span>Focus</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded bg-distraction inline-block" />
+                      <span>Distraction</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded bg-missed inline-block" />
+                      <span>Missed</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded bg-bg-base border border-border-line/40 inline-block" />
+                      <span>Empty</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Pillars cards */}
+                <div className="space-y-4">
+                  <h3 className="text-xs font-bold text-txt-primary uppercase tracking-wider">3 Key Action Pillars</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    {goal.pillars.map((pillar, idx) => (
+                      <div key={idx} className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2">
+                        <span className="block font-mono text-[10px] text-focus font-bold">PILLAR 0{idx + 1}</span>
+                        <p className="text-xs font-semibold text-txt-primary leading-relaxed">{pillar}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Right panel: Activity logs list and AI coach tips */}
+              <div className="lg:col-span-4 space-y-8">
+                
+                {/* AI Advisor Panel */}
+                <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-3 relative overflow-hidden">
+                  <div className="absolute top-0 right-0 w-16 h-16 bg-focus/5 rounded-full blur-xl pointer-events-none" />
+                  
+                  <div className="flex items-center gap-2">
+                    <HelpCircle className="w-4 h-4 text-focus" />
+                    <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">AI Copilot Analysis</span>
+                  </div>
+                  <p className="text-[11px] text-txt-secondary leading-relaxed">
+                    {consistency > 75 
+                      ? `"Your streak is looking strong. You maintain solid momentum. Push through the final segment of your timeline to cross the target date successfully."`
+                      : `"Your consistency is lower than expected. Analyze log text patterns. Try scheduling focus sessions earlier in the day to minimize distractions."`}
+                  </p>
+                </div>
+
+                {/* Recent Log activity feed */}
+                <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-4">
+                  <span className="block text-xs font-bold text-txt-primary uppercase tracking-wider">Recent Log Entries</span>
+                  <div className="space-y-3 max-h-[250px] overflow-y-auto pr-1">
+                    {logs
+                      .filter((l) => l.status !== "empty")
+                      .slice(-5)
+                      .reverse()
+                      .map((log, i) => {
+                        let dotClass = "bg-focus";
+                        let badgeLabel = "Focus";
+                        let badgeText = "text-focus";
+
+                        if (log.status === "distraction") {
+                          dotClass = "bg-distraction";
+                          badgeLabel = "Distraction";
+                          badgeText = "text-distraction";
+                        } else if (log.status === "missed") {
+                          dotClass = "bg-missed";
+                          badgeLabel = "Missed";
+                          badgeText = "text-missed";
+                        }
+
+                        return (
+                          <div key={i} className="flex items-start gap-3 border-b border-border-line/40 pb-2.5 last:border-b-0 last:pb-0">
+                            <span className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${dotClass}`} />
+                            <div className="text-[10px] overflow-hidden">
+                              <div className="flex items-center gap-2 font-medium">
+                                <span className="text-txt-primary font-mono">{log.dateStr}</span>
+                                <span className={`font-semibold uppercase tracking-wider text-[8px] ${badgeText}`}>{badgeLabel}</span>
+                              </div>
+                              <p className="text-txt-secondary truncate mt-0.5">"{log.actionText}"</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+
+              </div>
+            </section>
+          </>
+        )}
+      </main>
+
+      {/* TODAY'S PROGRESS LOG DRAWER MODAL */}
+      <AnimatePresence>
+        {showLogModal && goal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowLogModal(false)}
+              className="absolute inset-0 bg-black/35 dark:bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              className="relative w-full max-w-md bg-card border border-border-line rounded-2xl p-6 md:p-8 shadow-2xl space-y-6"
+            >
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Log Daily Activity</span>
+                <button onClick={() => setShowLogModal(false)} className="text-txt-secondary hover:text-txt-primary cursor-pointer animate-none border-none bg-transparent p-0">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleLogSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">How was your day?</label>
+                  <select
+                    value={logStatus}
+                    onChange={(e) => setLogStatus(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
+                  >
+                    <option value="focus">Focus Day (Goal Advanced)</option>
+                    <option value="distraction">Distraction Day (Wasted Momentum)</option>
+                    <option value="missed">Missed Day (Skipped Completely)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">What action did you take?</label>
+                  <textarea
+                    value={logActionText}
+                    onChange={(e) => setLogActionText(e.target.value)}
+                    placeholder="Describe your actions towards your goal path today..."
+                    required
+                    rows={3}
+                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25"
+                >
+                  Submit Daily Entry
+                </button>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ABANDON CONFIRMATION REFLECTION MODAL */}
+      <AnimatePresence>
+        {showAbandonModal && goal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowAbandonModal(false)}
+              className="absolute inset-0 bg-black/35 dark:bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              className="relative w-full max-w-md bg-card border border-border-line rounded-2xl p-6 md:p-8 shadow-2xl space-y-6"
+            >
+              <div className="flex items-center gap-2 text-missed">
+                <AlertTriangle className="w-5 h-5" />
+                <span className="text-xs font-bold uppercase tracking-wider">Reflective Abandonment</span>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-heading text-lg font-bold text-txt-primary">Abandoning "{goal.title}"</h3>
+                <p className="text-xs text-txt-secondary leading-relaxed">
+                  Before you stop your streak, document your experience. Failure is information. Archiving reflection helps identify future focus blocks.
+                </p>
+              </div>
+
+              <form onSubmit={handleAbandonSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Reason for stopping</label>
+                  <textarea
+                    value={abandonReason}
+                    onChange={(e) => setAbandonReason(e.target.value)}
+                    placeholder="Why are you abandoning this path? (Minimum reflection character length recommended)"
+                    required
+                    rows={2}
+                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Key Lesson Learned</label>
+                  <textarea
+                    value={abandonLesson}
+                    onChange={(e) => setAbandonLesson(e.target.value)}
+                    placeholder="What did this project teach you?"
+                    required
+                    rows={2}
+                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 bg-missed hover:bg-missed/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-missed/25 animate-pulse"
+                >
+                  Confirm & Archive Reflection
+                </button>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
