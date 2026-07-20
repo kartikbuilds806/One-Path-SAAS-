@@ -318,7 +318,7 @@ async function sendEmail(
 
 // ── Main handler ─────────────────────────────────────────────
 
-Deno.serve(async (_req) => {
+Deno.serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -326,9 +326,46 @@ Deno.serve(async (_req) => {
     const appBaseUrl = Deno.env.get("APP_BASE_URL") ?? "https://one-path-saas.vercel.app";
     const unsubSecret = Deno.env.get("UNSUBSCRIBE_SECRET")!;
 
+    // ── Test bypass (server-secret-gated) ────────────────────────
+    // Reads TEST_BYPASS_SECRET from Supabase secrets (never from the request).
+    // Uses a constant-time byte comparison to prevent timing attacks.
+    // If the header matches exactly, skip the time-window check and use the
+    // notification type from ?type= (morning | midday | evening), defaulting
+    // to "evening". The dedupe log is still enforced as normal.
+    const bypassSecret = Deno.env.get("TEST_BYPASS_SECRET") ?? "";
+    const incomingBypass = req.headers.get("x-test-bypass") ?? "";
+
+    function constantTimeEqual(a: string, b: string): boolean {
+      const aBytes = new TextEncoder().encode(a);
+      const bBytes = new TextEncoder().encode(b);
+      if (aBytes.length !== bBytes.length) return false;
+      let diff = 0;
+      for (let i = 0; i < aBytes.length; i++) diff |= aBytes[i] ^ bBytes[i];
+      return diff === 0;
+    }
+
+    // Bypass is active ONLY when:
+    //   1. TEST_BYPASS_SECRET is set in Supabase secrets (non-empty), AND
+    //   2. The incoming header value matches it exactly (constant-time)
+    const isBypass =
+      bypassSecret.length > 0 && constantTimeEqual(incomingBypass, bypassSecret);
+
+    // Resolve forced notification type from query param (only used in bypass mode)
+    const url = new URL(req.url);
+    const forcedType = ["morning", "midday", "evening"].includes(
+      url.searchParams.get("type") ?? "",
+    )
+      ? (url.searchParams.get("type") as "morning" | "midday" | "evening")
+      : "evening"; // safe default
+    // ─────────────────────────────────────────────────────────────
+
     const supabase = createClient(supabaseUrl, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    if (isBypass) {
+      console.log(`[send-notifications] ⚠️  TEST BYPASS ACTIVE — forced type: "${forcedType}"`);
+    }
 
     // Fetch all notification-enabled profiles
     const { data: profiles, error: profileErr } = await supabase
@@ -374,13 +411,19 @@ Deno.serve(async (_req) => {
 
         const activeGoal: Goal | null = goals?.[0] ?? null;
 
-        // Check each time window
-        for (const window of WINDOWS) {
-          if (!matchesWindow(hour, minute, window.hour, window.minute)) continue;
+        // ── Resolve which notification windows to process ────────
+        // In bypass mode: use the single forced type, skipping time checks.
+        // In normal mode: iterate all windows and match by local clock.
+        const windowsToProcess: Array<"morning" | "midday" | "evening"> = isBypass
+          ? [forcedType]
+          : WINDOWS.filter((w) => matchesWindow(hour, minute, w.hour, w.minute)).map(
+              (w) => w.type,
+            );
+        // ─────────────────────────────────────────────────────────
 
-          const notifType = window.type;
-
-          // Idempotency check — skip if already sent today in user's local timezone
+        for (const notifType of windowsToProcess) {
+          // Idempotency / dedupe check — always runs, even in bypass mode.
+          // This prevents double-sends when the Test button is clicked repeatedly.
           const { data: existing } = await supabase
             .from("notification_logs")
             .select("id")
@@ -390,7 +433,7 @@ Deno.serve(async (_req) => {
             .maybeSingle();
 
           if (existing) {
-            userResult.skipped.push(notifType);
+            userResult.skipped.push(isBypass ? `${notifType}:bypass-deduped` : notifType);
             continue;
           }
 
@@ -475,7 +518,11 @@ Deno.serve(async (_req) => {
           });
 
           userResult.sent.push(notifType);
-          console.log(`[${profile.id}] ✓ Sent ${notifType} to ${email}`);
+          console.log(
+            `[${profile.id}] ✓ Sent ${notifType} to ${email}${
+              isBypass ? " [TEST BYPASS]" : ""
+            }`,
+          );
         }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
