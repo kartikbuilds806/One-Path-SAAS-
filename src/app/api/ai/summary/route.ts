@@ -1,56 +1,238 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { getZonedDateString } from "@/utils/date";
+import { generateCoachSummary, AggregatedStats, CoachError } from "@/lib/ai/gemini";
 
 export async function POST(req: NextRequest) {
   try {
-    const { goalTitle, logs } = await req.json();
-
-    if (!goalTitle || !logs || !Array.isArray(logs)) {
+    // 1. Auth session check matching portal pattern
+    const authHeader = req.headers.get("authorization");
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return NextResponse.json(
-        { error: "Goal title and logs history are required." },
+        { error: "Unauthorized access: Bearer token missing" },
+        { status: 401 }
+      );
+    }
+    const token = authHeader.split(" ")[1];
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return NextResponse.json(
+        { error: "Supabase environment credentials not set on server." },
+        { status: 500 }
+      );
+    }
+
+    // Authenticate user via bearer token
+    const authClient = createClient(supabaseUrl, supabaseAnonKey);
+    const { data: { user }, error: authError } = await authClient.auth.getUser(token);
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Unauthorized access: Invalid session" },
+        { status: 401 }
+      );
+    }
+
+    // 2. Parse request payload
+    const { range } = await req.json();
+    if (!range || !["Day", "Week", "Month", "Year"].includes(range)) {
+      return NextResponse.json(
+        { error: "A valid range (Day, Week, Month, or Year) is required." },
         { status: 400 }
       );
     }
 
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      // Safe, developer-friendly mock fallback
-      return NextResponse.json({
-        summary: "This week showed strong focus commitments. Minor distractions occurred, but standard habit streaks remain solid.",
-        patterns: "Focus days are highly aligned with early morning slots, whereas distractions occur later in evenings.",
-        recommendations: [
-          "Shift critical tasks to the morning to avoid late-day fatigue distraction triggers.",
-          "Keep checking in with your partner for accountability support."
-        ]
-      });
-    }
-
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+    // Create an RLS-enforced user client passing the Authorization header
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
       },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content: "You are an AI productivity coach. Analyze the user's daily logs for the past week. Return a JSON object containing: { summary: string, patterns: string, recommendations: string[] }."
-          },
-          {
-            role: "user",
-            content: `Goal: ${goalTitle}\nLogs:\n${logs.map((l, i) => `${i + 1}. Status: ${l.status}, Action: ${l.actionText}`).join("\n")}`
-          }
-        ],
-        response_format: { type: "json_object" }
-      }),
     });
 
-    const data = await response.json();
-    const result = JSON.parse(data.choices[0].message.content);
-    return NextResponse.json(result);
+    // 3. Fetch user's active goal
+    const { data: goal, error: goalError } = await userClient
+      .from("goals")
+      .select("*")
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .maybeSingle();
+
+    if (goalError) {
+      console.error("Database error fetching goal:", goalError.message);
+      return NextResponse.json(
+        { error: "Database error fetching active goal." },
+        { status: 500 }
+      );
+    }
+
+    if (!goal) {
+      return NextResponse.json(
+        { error: "No active goal found. Please lock a focus path first." },
+        { status: 400 }
+      );
+    }
+
+    // 4. Fetch user's timezone from profiles
+    const { data: profile, error: profileError } = await userClient
+      .from("profiles")
+      .select("timezone")
+      .eq("id", user.id)
+      .single();
+
+    const userTimezone = profile?.timezone || "UTC";
+
+    // 5. Calculate date boundaries in user's timezone
+    const today = new Date();
+    const todayStr = getZonedDateString(today, userTimezone);
+    let startDateStr = todayStr;
+
+    if (range === "Week") {
+      const d = new Date();
+      d.setDate(d.getDate() - 6);
+      startDateStr = getZonedDateString(d, userTimezone);
+    } else if (range === "Month") {
+      const d = new Date();
+      d.setDate(d.getDate() - 29);
+      startDateStr = getZonedDateString(d, userTimezone);
+    } else if (range === "Year") {
+      const d = new Date();
+      d.setDate(d.getDate() - 364);
+      startDateStr = getZonedDateString(d, userTimezone);
+
+      // Squeeze range since goal start date if shorter
+      if (goal.created_at) {
+        const goalCreatedStr = getZonedDateString(new Date(goal.created_at), userTimezone);
+        if (goalCreatedStr > startDateStr) {
+          startDateStr = goalCreatedStr;
+        }
+      }
+    }
+
+    // 6. Fetch logs for this period
+    const { data: logs, error: logsError } = await userClient
+      .from("daily_logs")
+      .select("*")
+      .eq("goal_id", goal.id)
+      .gte("date", startDateStr)
+      .lte("date", todayStr)
+      .order("date", { ascending: true });
+
+    if (logsError) {
+      console.error("Database error fetching daily logs:", logsError.message);
+      return NextResponse.json(
+        { error: "Database error fetching logs history." },
+        { status: 500 }
+      );
+    }
+
+    const nonNullLogs = logs || [];
+    if (nonNullLogs.length === 0) {
+      return NextResponse.json(
+        { error: "Not enough log data recorded in this period to perform analysis." },
+        { status: 400 }
+      );
+    }
+
+    // 7. Aggregate statistics
+    const totalLoggedDays = nonNullLogs.length;
+    const focusDays = nonNullLogs.filter(l => l.status === "focus").length;
+    const distractionDays = nonNullLogs.filter(l => l.status === "distraction").length;
+    const missedDays = nonNullLogs.filter(l => l.status === "missed").length;
+    
+    const consistencyPercentage = totalLoggedDays > 0 
+      ? Math.round((focusDays / totalLoggedDays) * 100) 
+      : 0;
+
+    // Calculate period focus streak
+    let currentStreak = 0;
+    const sortedLogs = [...nonNullLogs].sort((a, b) => b.date.localeCompare(a.date));
+    
+    let yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = getZonedDateString(yesterday, userTimezone);
+
+    const todayLog = sortedLogs.find(l => l.date === todayStr);
+    const yesterdayLog = sortedLogs.find(l => l.date === yesterdayStr);
+
+    let startIndex = -1;
+    if (todayLog && todayLog.status === "focus") {
+      startIndex = sortedLogs.indexOf(todayLog);
+    } else if (yesterdayLog && yesterdayLog.status === "focus") {
+      startIndex = sortedLogs.indexOf(yesterdayLog);
+    }
+
+    if (startIndex !== -1) {
+      let streak = 0;
+      let expectedDate = new Date(sortedLogs[startIndex].date);
+      for (let i = startIndex; i < sortedLogs.length; i++) {
+        const log = sortedLogs[i];
+        const logDate = new Date(log.date);
+        const diffTime = Math.abs(expectedDate.getTime() - logDate.getTime());
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+        if (diffDays > 1 && i > startIndex) break;
+
+        if (log.status === "focus") {
+          streak++;
+          expectedDate = logDate;
+        } else {
+          break;
+        }
+      }
+      currentStreak = streak;
+    }
+
+    // Format logs into compact list
+    const recentActivities = nonNullLogs
+      .slice(-15)
+      .map(l => `${l.date}: ${l.status.toUpperCase()} - ${l.action_text || "No notes"}`);
+
+    const statsPayload: AggregatedStats = {
+      range,
+      totalLoggedDays,
+      focusDays,
+      distractionDays,
+      missedDays,
+      consistencyPercentage,
+      currentStreak,
+      recentActivities,
+    };
+
+    // 8. Invoke Gemini Service
+    const summary = await generateCoachSummary(statsPayload, {
+      title: goal.title,
+      description: goal.description || "",
+    });
+
+    return NextResponse.json(summary);
   } catch (err: any) {
-    console.error("AI Summary Route Error:", err.message);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    console.error("API route handler error:", err.message);
+
+    let status = 500;
+    let message = err.message || "Internal server error";
+
+    if (err instanceof CoachError || err.name === "CoachError" || err.type) {
+      message = err.message;
+      if (err.type === "RATE_LIMIT") {
+        status = 429;
+      } else if (err.type === "AUTH_ERROR") {
+        status = 401;
+      } else if (err.type === "NO_DATA") {
+        status = 400;
+      }
+    } else if (err.message?.includes("unauthorized") || err.message?.includes("401") || err.message?.includes("invalid authentication credentials")) {
+      status = 401;
+      message = "Invalid or unauthorized Gemini API key configured.";
+    }
+
+    return NextResponse.json(
+      { error: message },
+      { status }
+    );
   }
 }

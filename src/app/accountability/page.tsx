@@ -7,11 +7,15 @@ import { Users, Send, Copy, Sparkles, Flame, Check, HelpCircle, Bell, X, UserPlu
 import canvasConfetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
+import { toast } from "sonner";
 
 interface ChatMessage {
+  id: string;
+  sender_id: string;
   sender: "me" | "partner";
   text: string;
   timeStr: string;
+  created_at?: string;
 }
 
 interface Partnership {
@@ -97,14 +101,47 @@ export default function Accountability() {
       if (active) {
         const partnerId = active.sender_id === user.id ? active.receiver_id : active.sender_id;
         await fetchPartnerData(partnerId);
+        await fetchChatHistory(active.id);
       } else {
         setPartnerProfile(null);
         setPartnerGoal(null);
         setPartnerStreak(0);
         setPartnerConsistency(0);
+        setChatMessages([]);
       }
     } catch (err: any) {
       console.error("Error fetching connections:", err.message);
+    }
+  };
+
+  const fetchChatHistory = async (partnershipId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from("partner_messages")
+        .select("*")
+        .eq("partnership_id", partnershipId)
+        .order("created_at", { ascending: true });
+
+      if (error) throw error;
+
+      if (data) {
+        const formatted = data.map((msg: any) => {
+          const msgTime = new Date(msg.created_at);
+          const timeStr = msgTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          return {
+            id: msg.id,
+            sender_id: msg.sender_id,
+            sender: (msg.sender_id === user?.id ? "me" : "partner") as "me" | "partner",
+            text: msg.content,
+            timeStr,
+            created_at: msg.created_at,
+          };
+        });
+        setChatMessages(formatted);
+      }
+    } catch (err: any) {
+      console.error("Error fetching chat history:", err.message);
+      toast.error("Failed to load chat history: " + err.message);
     }
   };
 
@@ -202,25 +239,42 @@ export default function Accountability() {
     }
 
     const partnershipId = activePartnership.id;
-    const channel = supabase.channel(`partnership:${partnershipId}`);
 
-    // Subscribe to chat broadcast events
-    channel
-      .on("broadcast", { event: "message" }, ({ payload }) => {
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            sender: payload.senderId === user.id ? "me" : "partner",
-            text: payload.text,
-            timeStr: payload.timeStr,
-          },
-        ]);
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          console.log(`Subscribed to realtime chat channel: ${partnershipId}`);
+    // Subscribe to postgres insertions on partner_messages
+    const chatSub = supabase
+      .channel(`chat-changes-${partnershipId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "partner_messages",
+          filter: `partnership_id=eq.${partnershipId}`,
+        },
+        (payload: any) => {
+          const newMsg = payload.new;
+          setChatMessages((prev) => {
+            // Deduplicate matching on id
+            if (prev.some((m) => m.id === newMsg.id)) {
+              return prev;
+            }
+            const msgTime = new Date(newMsg.created_at);
+            const timeStr = msgTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            return [
+              ...prev,
+              {
+                id: newMsg.id,
+                sender_id: newMsg.sender_id,
+                sender: (newMsg.sender_id === user.id ? "me" : "partner") as "me" | "partner",
+                text: newMsg.content,
+                timeStr,
+                created_at: newMsg.created_at,
+              },
+            ];
+          });
         }
-      });
+      )
+      .subscribe();
 
     // Subscribe to postgres nudge insertions
     const nudgeSub = supabase
@@ -242,16 +296,14 @@ export default function Accountability() {
               spread: 55,
               origin: { x: 1 },
             });
-            alert("Your partner John Coder sent you a focus nudge!");
+            toast.info(`Your partner ${partnerProfile?.name || "John Coder"} sent you a focus nudge!`);
           }
         }
       )
       .subscribe();
 
-    channelRef.current = channel;
-
     return () => {
-      supabase.removeChannel(channel);
+      supabase.removeChannel(chatSub);
       supabase.removeChannel(nudgeSub);
     };
   }, [activePartnership, user]);
@@ -278,12 +330,12 @@ export default function Accountability() {
 
       if (searchError) throw searchError;
       if (!targetUser) {
-        alert("Invalid invite code. No matching user profile found.");
+        toast.error("Invalid invite code. No matching user profile found.");
         return;
       }
 
       if (targetUser.id === user.id) {
-        alert("You cannot pair with yourself.");
+        toast.error("You cannot pair with yourself.");
         return;
       }
 
@@ -296,11 +348,11 @@ export default function Accountability() {
 
       if (insertError) throw insertError;
 
-      alert("Invite sent successfully!");
+      toast.success("Invite sent successfully!");
       setPairCodeInput("");
       await fetchConnections();
     } catch (err: any) {
-      alert("Error sending invite: " + err.message);
+      toast.error("Error sending invite: " + err.message);
     } finally {
       setLoadingPairing(false);
     }
@@ -314,9 +366,10 @@ export default function Accountability() {
         .eq("id", partnershipId);
 
       if (error) throw error;
+      toast.success("Pairing request accepted!");
       await fetchConnections();
     } catch (err: any) {
-      alert("Error accepting invite: " + err.message);
+      toast.error("Error accepting invite: " + err.message);
     }
   };
 
@@ -328,9 +381,10 @@ export default function Accountability() {
         .eq("id", partnershipId);
 
       if (error) throw error;
+      toast.success("Pairing request rejected.");
       await fetchConnections();
     } catch (err: any) {
-      alert("Error rejecting invite: " + err.message);
+      toast.error("Error rejecting invite: " + err.message);
     }
   };
 
@@ -345,31 +399,51 @@ export default function Accountability() {
         .eq("id", activePartnership.id);
 
       if (error) throw error;
+      toast.success("Disconnected from partner.");
       await fetchConnections();
     } catch (err: any) {
-      alert("Error disconnecting partner: " + err.message);
+      toast.error("Error disconnecting partner: " + err.message);
     }
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput || !channelRef.current || !user) return;
+    if (!chatInput || !activePartnership || !user) return;
 
+    const messageId = crypto.randomUUID();
     const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    
-    // Broadcast the message
-    channelRef.current.send({
-      type: "broadcast",
-      event: "message",
-      payload: {
-        senderId: user.id,
-        text: chatInput,
-        timeStr,
-      },
-    });
-
-    setChatMessages((prev) => [...prev, { sender: "me", text: chatInput, timeStr }]);
+    const textToSend = chatInput;
     setChatInput("");
+
+    // 1. Optimistic update
+    const optimisticMessage: ChatMessage = {
+      id: messageId,
+      sender_id: user.id,
+      sender: "me",
+      text: textToSend,
+      timeStr,
+    };
+    setChatMessages((prev) => [...prev, optimisticMessage]);
+
+    try {
+      // 2. Insert message in database
+      const { error } = await supabase
+        .from("partner_messages")
+        .insert({
+          id: messageId,
+          partnership_id: activePartnership.id,
+          sender_id: user.id,
+          content: textToSend,
+        } as any);
+
+      if (error) throw error;
+    } catch (err: any) {
+      console.error("Error sending message:", err.message);
+      // Rollback optimistic update
+      setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+      setChatInput(textToSend);
+      toast.error("Failed to send message: " + err.message);
+    }
   };
 
   const handleSendNudge = async () => {
@@ -608,7 +682,7 @@ export default function Accountability() {
                     <div className="flex-1 overflow-y-auto py-4 space-y-3 pr-1 text-[10px]">
                       {chatMessages.length === 0 ? (
                         <div className="h-full flex items-center justify-center text-txt-secondary text-center px-4">
-                          Start broadcasting messages. Chats are instant and not saved to disk.
+                          No messages yet. Send a message to start the conversation!
                         </div>
                       ) : (
                         chatMessages.map((msg, i) => {

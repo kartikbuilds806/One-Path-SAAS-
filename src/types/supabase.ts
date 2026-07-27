@@ -251,6 +251,43 @@ export interface Database {
           }
         ]
       }
+      partner_messages: {
+        Row: {
+          id: string
+          partnership_id: string
+          sender_id: string
+          content: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          partnership_id: string
+          sender_id: string
+          content: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          partnership_id?: string
+          sender_id?: string
+          content?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "partner_messages_partnership_id_fkey"
+            columns: ["partnership_id"]
+            referencedRelation: "partnerships"
+            referencedSource: "public"
+          },
+          {
+            foreignKeyName: "partner_messages_sender_id_fkey"
+            columns: ["sender_id"]
+            referencedRelation: "profiles"
+            referencedSource: "public"
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never

@@ -7,6 +7,7 @@ import { Flame, Activity, Calendar, Clock, Plus, LogOut, CheckCircle2, ChevronRi
 import canvasConfetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
+import { toast } from "sonner";
 
 interface DayLog {
   dateStr: string;
@@ -26,7 +27,7 @@ interface Goal {
 }
 
 export default function Dashboard() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, refreshActiveGoal } = useAuth();
   
   const [goal, setGoal] = useState<Goal | null>(null);
   const [logs, setLogs] = useState<DayLog[]>([]);
@@ -35,6 +36,8 @@ export default function Dashboard() {
   // Modal displays
   const [showLogModal, setShowLogModal] = useState(false);
   const [showAbandonModal, setShowAbandonModal] = useState(false);
+  const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [completingGoal, setCompletingGoal] = useState(false);
   
   // Log form states
   const [logStatus, setLogStatus] = useState<"focus" | "distraction" | "missed">("focus");
@@ -52,6 +55,11 @@ export default function Dashboard() {
   const [pillar2, setPillar2] = useState("");
   const [pillar3, setPillar3] = useState("");
   const [creatingGoal, setCreatingGoal] = useState(false);
+
+  // AI Coach states
+  const [range, setRange] = useState("Week");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
 
   const fetchActiveGoal = async () => {
     if (!user) return;
@@ -255,10 +263,11 @@ export default function Dashboard() {
 
       setShowLogModal(false);
       setLogActionText("");
+      toast.success("Progress logged successfully!");
       await fetchLogs(goal.id);
     } catch (err: any) {
       console.error("Error saving log:", err.message);
-      alert("Error saving log: " + err.message);
+      toast.error("Error saving log: " + err.message);
     }
   };
 
@@ -284,9 +293,11 @@ export default function Dashboard() {
       setLogs([]);
       setAbandonReason("");
       setAbandonLesson("");
+      toast.success("Goal abandoned and path cleared.");
+      await refreshActiveGoal();
     } catch (err: any) {
       console.error("Error abandoning goal:", err.message);
-      alert("Error abandoning goal: " + err.message);
+      toast.error("Error abandoning goal: " + err.message);
     }
   };
 
@@ -295,7 +306,7 @@ export default function Dashboard() {
     e.preventDefault();
     if (!user) return;
     if (!pillar1 || !pillar2 || !pillar3) {
-      alert("Please provide three key pillars.");
+      toast.error("Please provide three key pillars.");
       return;
     }
 
@@ -323,12 +334,113 @@ export default function Dashboard() {
       setPillar1("");
       setPillar2("");
       setPillar3("");
+      toast.success("Focus path locked successfully!");
       await fetchLogs(data.id);
+      await refreshActiveGoal();
     } catch (err: any) {
       console.error("Error creating goal:", err.message);
-      alert("Error creating goal: " + err.message);
+      toast.error("Error creating goal: " + err.message);
     } finally {
       setCreatingGoal(false);
+    }
+  };
+
+  // Handle goal completion
+  const handleGoalCompleteSubmit = async () => {
+    if (!goal || !user) return;
+
+    setCompletingGoal(true);
+    try {
+      const { error } = await (supabase as any)
+        .from("goals")
+        .update({
+          status: "completed",
+        })
+        .eq("id", goal.id)
+        .eq("status", "active"); // Guard
+
+      if (error) throw error;
+
+      canvasConfetti({
+        particleCount: 150,
+        spread: 80,
+        origin: { y: 0.6 },
+      });
+
+      toast.success("Congratulations! Goal marked as completed.");
+      setShowCompleteModal(false);
+      setGoal(null);
+      setLogs([]);
+      await refreshActiveGoal();
+    } catch (err: any) {
+      console.error("Error completing goal:", err.message);
+      toast.error("Error completing goal: " + err.message);
+    } finally {
+      setCompletingGoal(false);
+    }
+  };
+
+  // Helper to slice logs based on range and filter out empty slots
+  const getLogsForRange = (selectedRange: string) => {
+    if (selectedRange === "Day") {
+      return logs.slice(-1).filter(l => l.status !== "empty");
+    }
+    if (selectedRange === "Week") {
+      return logs.slice(-7).filter(l => l.status !== "empty");
+    }
+    if (selectedRange === "Month") {
+      return logs.slice(-30).filter(l => l.status !== "empty");
+    }
+    // Year
+    return logs.filter(l => l.status !== "empty");
+  };
+
+  const handleAnalyzeClick = async () => {
+    if (!goal || !user) return;
+
+    const rangeLogs = getLogsForRange(range);
+    if (rangeLogs.length === 0) {
+      toast.warning(`Not enough data. You have zero log entries for the selected ${range} window.`);
+      setAiSummary(`Not enough log data recorded in this period to analyze focus patterns. Try logging a daily entry first!`);
+      return;
+    }
+
+    setAnalyzing(true);
+    setAiSummary(null);
+
+    try {
+      const session = await supabase.auth.getSession();
+      const token = session.data.session?.access_token;
+      
+      if (!token) {
+        throw new Error("No active authentication session found.");
+      }
+
+      const response = await fetch("/api/ai/summary", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          range,
+        }),
+      });
+
+      const resData = await response.json();
+
+      if (!response.ok) {
+        throw new Error(resData.error || "Failed to analyze timeframe.");
+      }
+
+      setAiSummary(resData.summary);
+      toast.success("Coach summary generated successfully!");
+    } catch (err: any) {
+      console.error("AI Coach Error:", err.message);
+      toast.error(err.message || "Something went wrong.");
+      setAiSummary(null);
+    } finally {
+      setAnalyzing(false);
     }
   };
 
@@ -458,6 +570,13 @@ export default function Dashboard() {
                   <span>Log Today</span>
                 </button>
                 <button
+                  onClick={() => setShowCompleteModal(true)}
+                  className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white font-semibold text-xs rounded-lg transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Mark Completed</span>
+                </button>
+                <button
                   onClick={() => setShowAbandonModal(true)}
                   className="px-4 py-2 border border-border-line hover:bg-missed/10 text-txt-secondary hover:text-missed font-semibold text-xs rounded-lg transition-all cursor-pointer flex items-center gap-1.5"
                 >
@@ -577,18 +696,64 @@ export default function Dashboard() {
               <div className="lg:col-span-4 space-y-8">
                 
                 {/* AI Advisor Panel */}
-                <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-3 relative overflow-hidden">
+                <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-4 relative overflow-hidden flex flex-col">
                   <div className="absolute top-0 right-0 w-16 h-16 bg-focus/5 rounded-full blur-xl pointer-events-none" />
                   
-                  <div className="flex items-center gap-2">
-                    <HelpCircle className="w-4 h-4 text-focus" />
-                    <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">AI Copilot Analysis</span>
+                  <div className="flex items-center justify-between border-b border-border-line/45 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <HelpCircle className="w-4 h-4 text-focus" />
+                      <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">AI Coach Engine</span>
+                    </div>
+                    <span className="text-[8px] bg-focus/15 text-focus px-2 py-0.5 rounded font-mono font-bold uppercase">Gemini 2.5</span>
                   </div>
-                  <p className="text-[11px] text-txt-secondary leading-relaxed">
-                    {consistency > 75 
-                      ? `"Your streak is looking strong. You maintain solid momentum. Push through the final segment of your timeline to cross the target date successfully."`
-                      : `"Your consistency is lower than expected. Analyze log text patterns. Try scheduling focus sessions earlier in the day to minimize distractions."`}
-                  </p>
+
+                  {/* Range selector segmented controls */}
+                  <div className="flex bg-bg-base border border-border-line rounded-lg p-0.5 gap-0.5">
+                    {["Day", "Week", "Month", "Year"].map((r) => (
+                      <button
+                        key={r}
+                        disabled={analyzing}
+                        onClick={() => {
+                          setRange(r);
+                          setAiSummary(null);
+                        }}
+                        className={`flex-1 py-1 text-[9px] font-bold rounded transition-all cursor-pointer ${
+                          range === r
+                            ? "bg-txt-primary text-bg-base shadow-sm animate-none"
+                            : "text-txt-secondary hover:text-txt-primary hover:bg-border-line/45"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Text area response */}
+                  <div className="min-h-[80px] flex items-center justify-center py-2">
+                    {analyzing ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="w-4 h-4 border border-focus border-t-transparent rounded-full animate-spin" />
+                        <span className="text-[9px] font-bold text-txt-secondary uppercase tracking-wider">Analyzing logs...</span>
+                      </div>
+                    ) : aiSummary ? (
+                      <p className="text-[11px] text-txt-secondary leading-relaxed w-full italic">
+                        "{aiSummary}"
+                      </p>
+                    ) : (
+                      <div className="text-center p-2 text-[10px] text-txt-secondary leading-relaxed">
+                        Select a timeframe and click "Analyze" to generate a personalized focus pattern report.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Analyze action button */}
+                  <button
+                    onClick={handleAnalyzeClick}
+                    disabled={analyzing || !goal}
+                    className="w-full py-2 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 border-none"
+                  >
+                    <span>Analyze Timeframe</span>
+                  </button>
                 </div>
 
                 {/* Recent Log activity feed */}
@@ -759,6 +924,55 @@ export default function Dashboard() {
                   Confirm & Archive Reflection
                 </button>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* COMPLETE CONFIRMATION MODAL */}
+      <AnimatePresence>
+        {showCompleteModal && goal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowCompleteModal(false)}
+              className="absolute inset-0 bg-black/35 dark:bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              className="relative w-full max-w-md bg-card border border-border-line rounded-2xl p-6 md:p-8 shadow-2xl space-y-6"
+            >
+              <div className="flex items-center gap-2 text-focus">
+                <CheckCircle2 className="w-5 h-5 text-focus" />
+                <span className="text-xs font-bold uppercase tracking-wider text-focus">Goal Completion</span>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-heading text-lg font-bold text-txt-primary">Complete "{goal.title}"?</h3>
+                <p className="text-xs text-txt-secondary leading-relaxed">
+                  Are you sure you want to mark this focus path as completed? This will lock your progress history and allow you to start a new path.
+                </p>
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setShowCompleteModal(false)}
+                  className="flex-1 py-2 border border-border-line text-txt-secondary text-xs font-semibold rounded-lg hover:bg-border-line transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleGoalCompleteSubmit}
+                  disabled={completingGoal}
+                  className="flex-1 py-2 bg-focus hover:bg-focus/90 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50"
+                >
+                  {completingGoal ? "Completing..." : "Confirm & Complete"}
+                </button>
+              </div>
             </motion.div>
           </div>
         )}

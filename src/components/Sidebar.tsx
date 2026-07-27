@@ -5,12 +5,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "@/context/ThemeContext";
 import { useAuth } from "@/context/AuthContext";
-import { LayoutDashboard, Users, History, Settings, Sun, Moon, LogOut, Compass, Sparkles } from "lucide-react";
+import { LayoutDashboard, Users, History, Settings, Sun, Moon, LogOut, Compass, Sparkles, ChevronRight } from "lucide-react";
+import { getDaysRemaining } from "@/utils/date";
 
 export default function Sidebar() {
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, activeGoal, loadingGoal, signOut } = useAuth();
 
   const links = [
     { name: "Focus Path", path: "/dashboard", icon: LayoutDashboard },
@@ -43,13 +44,28 @@ export default function Sidebar() {
         </div>
 
         {/* Goal Quick Info */}
-        <div className="mt-4 bg-bg-base border border-border-line rounded-lg p-2.5 flex items-center justify-between text-[10px]">
-          <div className="flex items-center gap-1.5 overflow-hidden text-txt-secondary font-medium">
-            <Sparkles className="w-3 h-3 text-focus shrink-0" />
-            <span className="truncate">Launch One Path SaaS</span>
+        {!loadingGoal && activeGoal ? (
+          <div className="mt-4 bg-bg-base border border-border-line rounded-lg p-2.5 flex items-center justify-between text-[10px]">
+            <div className="flex items-center gap-1.5 overflow-hidden text-txt-secondary font-medium">
+              <Sparkles className="w-3 h-3 text-focus shrink-0" />
+              <span className="truncate" title={activeGoal.title}>{activeGoal.title}</span>
+            </div>
+            <span className="text-focus font-bold font-mono">
+              {getDaysRemaining(activeGoal.target_date, profile?.timezone || "UTC")}d
+            </span>
           </div>
-          <span className="text-focus font-bold font-mono">12d</span>
-        </div>
+        ) : !loadingGoal ? (
+          <div className="mt-4 bg-bg-base border border-border-line rounded-lg p-2.5 flex flex-col gap-1 text-[10px]">
+            <span className="text-txt-secondary font-medium">No active path</span>
+            <Link href="/dashboard" className="text-focus font-bold hover:underline flex items-center gap-0.5">
+              Start focus path <ChevronRight className="w-3 h-3" />
+            </Link>
+          </div>
+        ) : (
+          <div className="mt-4 bg-bg-base border border-border-line rounded-lg p-2.5 flex justify-center text-[10px] text-txt-secondary">
+            Loading path...
+          </div>
+        )}
       </div>
 
       {/* Navigation Links */}

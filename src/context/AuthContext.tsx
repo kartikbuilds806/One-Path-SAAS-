@@ -26,6 +26,9 @@ interface AuthContextType {
   isDemoMode: boolean;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  activeGoal: any | null;
+  loadingGoal: boolean;
+  refreshActiveGoal: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -60,6 +63,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [isDemoMode, setIsDemoMode] = useState(!isSupabaseConfigured && process.env.NODE_ENV === "development");
+  const [activeGoal, setActiveGoal] = useState<any | null>(null);
+  const [loadingGoal, setLoadingGoal] = useState(true);
 
   // Helper to fetch user profiles from public.profiles table
   const fetchProfile = async (userId: string) => {
@@ -98,6 +103,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Helper to fetch user active goal
+  const fetchActiveGoal = async (userId: string) => {
+    setLoadingGoal(true);
+    if (!isSupabaseConfigured && process.env.NODE_ENV === "development") {
+      // Demo fallback
+      setActiveGoal({
+        id: "demo-goal",
+        title: "Launch One Path SaaS",
+        target_date: new Date(Date.now() + 12 * 86400000).toISOString(),
+        status: "active",
+        created_at: new Date().toISOString(),
+        pillars: ["Launch marketing site", "Complete billing integration", "Test real-time chat"]
+      });
+      setLoadingGoal(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("goals")
+        .select("*")
+        .eq("user_id", userId)
+        .eq("status", "active")
+        .maybeSingle();
+
+      if (error) throw error;
+      setActiveGoal(data);
+    } catch (err: any) {
+      console.error("AuthContext: Error fetching active goal:", err.message);
+      setActiveGoal(null);
+    } finally {
+      setLoadingGoal(false);
+    }
+  };
+
+  const refreshActiveGoal = async () => {
+    if (user) {
+      await fetchActiveGoal(user.id);
+    } else {
+      setActiveGoal(null);
+      setLoadingGoal(false);
+    }
+  };
+
   const refreshProfile = async () => {
     if (isDemoMode) return;
     if (user) {
@@ -112,12 +160,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.log("AuthContext: Supabase not configured in development, activating MOCK demo mode.");
         setUser(MOCK_USER);
         setProfile(MOCK_PROFILE);
+        setActiveGoal({
+          id: "demo-goal",
+          title: "Launch One Path SaaS",
+          target_date: new Date(Date.now() + 12 * 86400000).toISOString(),
+          status: "active",
+          created_at: new Date().toISOString(),
+          pillars: ["Launch marketing site", "Complete billing integration", "Test real-time chat"]
+        });
+        setLoadingGoal(false);
         setLoading(false);
         setIsDemoMode(true);
       } else {
         console.log("AuthContext: Supabase not configured, disabling auth state.");
         setUser(null);
         setProfile(null);
+        setActiveGoal(null);
+        setLoadingGoal(false);
         setLoading(false);
         setIsDemoMode(false);
       }
@@ -134,12 +193,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(session?.user ?? null);
       if (session?.user) {
         console.log("AuthContext: Active session user found:", session.user.email);
-        fetchProfile(session.user.id).then(() => {
+        Promise.all([
+          fetchProfile(session.user.id),
+          fetchActiveGoal(session.user.id)
+        ]).then(() => {
           console.log("AuthContext: fetchProfile finished in getSession callback. Setting loading to false.");
           setLoading(false);
         });
       } else {
         console.log("AuthContext: No active user session found in getSession. Setting loading to false.");
+        setLoadingGoal(false);
         setLoading(false);
       }
     });
@@ -155,10 +218,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (currentUser) {
           console.log("AuthContext: onAuthStateChange active user found:", currentUser.email);
-          await fetchProfile(currentUser.id);
+          await Promise.all([
+            fetchProfile(currentUser.id),
+            fetchActiveGoal(currentUser.id)
+          ]);
         } else {
           console.log("AuthContext: onAuthStateChange no user found, clearing profile.");
           setProfile(null);
+          setActiveGoal(null);
+          setLoadingGoal(false);
         }
         console.log("AuthContext: onAuthStateChange callback finished. Setting loading to false.");
         setLoading(false);
@@ -177,6 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Simple mock signout reset
       setUser(null);
       setProfile(null);
+      setActiveGoal(null);
       setSession(null);
       setLoading(false);
       return;
@@ -201,6 +270,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isDemoMode,
         signOut,
         refreshProfile,
+        activeGoal,
+        loadingGoal,
+        refreshActiveGoal,
       }}
     >
       {children}
