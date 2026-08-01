@@ -86,6 +86,7 @@ export interface Database {
           title: string
           description: string | null
           target_date: string
+          duration_days: number
           pillars: string[]
           status: "active" | "completed" | "abandoned"
           abandonment_reason: string | null
@@ -99,6 +100,7 @@ export interface Database {
           title: string
           description?: string | null
           target_date: string
+          duration_days?: number
           pillars: string[]
           status?: "active" | "completed" | "abandoned"
           abandonment_reason?: string | null
@@ -112,6 +114,7 @@ export interface Database {
           title?: string
           description?: string | null
           target_date?: string
+          duration_days?: number
           pillars?: string[]
           status?: "active" | "completed" | "abandoned"
           abandonment_reason?: string | null
@@ -284,6 +287,37 @@ export interface Database {
             foreignKeyName: "partner_messages_sender_id_fkey"
             columns: ["sender_id"]
             referencedRelation: "profiles"
+            referencedSource: "public"
+          }
+        ]
+      }
+      goal_pillars: {
+        Row: {
+          id: string
+          goal_id: string
+          title: string
+          position: number
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          goal_id: string
+          title: string
+          position: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          goal_id?: string
+          title?: string
+          position?: number
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "goal_pillars_goal_id_fkey"
+            columns: ["goal_id"]
+            referencedRelation: "goals"
             referencedSource: "public"
           }
         ]

@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS public.goals (
     title TEXT NOT NULL,
     description TEXT,
     target_date TIMESTAMP WITH TIME ZONE NOT NULL,
-    pillars TEXT[] NOT NULL CHECK (cardinality(pillars) = 3),
+    duration_days INTEGER NOT NULL DEFAULT 365 CONSTRAINT chk_duration_days CHECK (duration_days BETWEEN 1 AND 365),
+    pillars TEXT[] NOT NULL CHECK (cardinality(pillars) = 3 OR cardinality(pillars) = 0),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'abandoned')),
     abandonment_reason TEXT,
     lesson_learned TEXT,
@@ -70,6 +71,51 @@ CREATE POLICY "Users can update their own goals"
     ON public.goals FOR UPDATE 
     USING (auth.uid() = user_id)
     WITH CHECK (auth.uid() = user_id);
+
+-- 2b. GOAL PILLARS TABLE (for flexible dynamic pillars)
+CREATE TABLE IF NOT EXISTS public.goal_pillars (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    goal_id UUID NOT NULL REFERENCES public.goals(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    position SMALLINT NOT NULL CHECK (position BETWEEN 1 AND 5),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Enable Row-Level Security
+ALTER TABLE public.goal_pillars ENABLE ROW LEVEL SECURITY;
+
+-- Goal Pillars RLS Policies
+CREATE POLICY "Users can view their own goal pillars" 
+    ON public.goal_pillars FOR SELECT 
+    USING (EXISTS (
+        SELECT 1 FROM public.goals g 
+        WHERE g.id = goal_id AND g.user_id = auth.uid()
+    ));
+
+CREATE POLICY "Users can create their own goal pillars" 
+    ON public.goal_pillars FOR INSERT 
+    WITH CHECK (EXISTS (
+        SELECT 1 FROM public.goals g 
+        WHERE g.id = goal_id AND g.user_id = auth.uid()
+    ));
+
+CREATE POLICY "Users can update their own goal pillars" 
+    ON public.goal_pillars FOR UPDATE 
+    USING (EXISTS (
+        SELECT 1 FROM public.goals g 
+        WHERE g.id = goal_id AND g.user_id = auth.uid()
+    ))
+    WITH CHECK (EXISTS (
+        SELECT 1 FROM public.goals g 
+        WHERE g.id = goal_id AND g.user_id = auth.uid()
+    ));
+
+CREATE POLICY "Users can delete their own goal pillars" 
+    ON public.goal_pillars FOR DELETE 
+    USING (EXISTS (
+        SELECT 1 FROM public.goals g 
+        WHERE g.id = goal_id AND g.user_id = auth.uid()
+    ));
 
 -- 3. DAILY LOGS TABLE
 CREATE TABLE IF NOT EXISTS public.daily_logs (

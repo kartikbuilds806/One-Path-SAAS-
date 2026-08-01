@@ -8,6 +8,7 @@ import canvasConfetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
+import { calculateTargetDate } from "@/utils/date";
 
 interface DayLog {
   dateStr: string;
@@ -21,13 +22,21 @@ interface Goal {
   title: string;
   description: string;
   target_date: string;
+  duration_days: number;
   pillars: string[];
   status: "active" | "completed" | "abandoned";
   created_at: string;
+  goal_pillars?: Array<{
+    id: string;
+    goal_id: string;
+    title: string;
+    position: number;
+    created_at: string;
+  }>;
 }
 
 export default function Dashboard() {
-  const { user, loading: authLoading, refreshActiveGoal } = useAuth();
+  const { user, profile, loading: authLoading, refreshActiveGoal } = useAuth();
   
   const [goal, setGoal] = useState<Goal | null>(null);
   const [logs, setLogs] = useState<DayLog[]>([]);
@@ -50,11 +59,23 @@ export default function Dashboard() {
   // Goal Creation form states
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
-  const [newTargetDate, setNewTargetDate] = useState("");
-  const [pillar1, setPillar1] = useState("");
-  const [pillar2, setPillar2] = useState("");
-  const [pillar3, setPillar3] = useState("");
+  const [selectedDurationOption, setSelectedDurationOption] = useState<number | "custom">(365);
+  const [customDays, setCustomDays] = useState("");
+  const [pillars, setPillars] = useState<string[]>(["", "", ""]);
   const [creatingGoal, setCreatingGoal] = useState(false);
+
+  const getDurationError = (): string | null => {
+    if (selectedDurationOption !== "custom") return null;
+    if (!customDays) return "Custom duration is required.";
+    const val = Number(customDays);
+    if (isNaN(val) || !Number.isInteger(val)) {
+      return "Duration must be a whole number of days.";
+    }
+    if (val < 1 || val > 365) {
+      return "Duration must be between 1 and 365 days.";
+    }
+    return null;
+  };
 
   // AI Coach states
   const [range, setRange] = useState("Week");
@@ -66,7 +87,7 @@ export default function Dashboard() {
     try {
       const { data, error } = await (supabase as any)
         .from("goals")
-        .select("*")
+        .select("*, goal_pillars(*)")
         .eq("user_id", user.id)
         .eq("status", "active")
         .maybeSingle();
@@ -204,6 +225,13 @@ export default function Dashboard() {
 
   const streak = calculateStreak(logs);
 
+  const isFlexible = goal && goal.goal_pillars && goal.goal_pillars.length > 0;
+  const displayPillars = goal
+    ? isFlexible
+      ? [...(goal.goal_pillars || [])].sort((a, b) => a.position - b.position).map((gp) => gp.title)
+      : goal.pillars
+    : [];
+
   const daysActive = goal ? Math.max(1, Math.ceil((Date.now() - new Date(goal.created_at).getTime()) / (1000 * 60 * 60 * 24))) : 0;
   const daysRemaining = goal ? Math.max(0, Math.ceil((new Date(goal.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
 
@@ -305,37 +333,74 @@ export default function Dashboard() {
   const handleGoalCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    if (!pillar1 || !pillar2 || !pillar3) {
-      toast.error("Please provide three key pillars.");
+    const trimmedPillars = pillars.map((p) => p.trim()).filter(Boolean);
+    if (trimmedPillars.length < 1 || trimmedPillars.length > 5) {
+      toast.error("Please provide between 1 and 5 key action pillars.");
+      return;
+    }
+    const hasEmptyPillar = pillars.some((p) => !p.trim());
+    if (hasEmptyPillar) {
+      toast.error("Please fill in all defined action pillars or remove empty ones.");
+      return;
+    }
+
+    const resolvedDuration = selectedDurationOption === "custom" ? Number(customDays) : selectedDurationOption;
+    if (isNaN(resolvedDuration) || !Number.isInteger(resolvedDuration) || resolvedDuration < 1 || resolvedDuration > 365) {
+      toast.error("Invalid goal duration. Must be between 1 and 365 days.");
       return;
     }
 
     setCreatingGoal(true);
     try {
-      const { data, error } = await (supabase as any)
+      const timezone = profile?.timezone || "UTC";
+      const calculatedTarget = calculateTargetDate(resolvedDuration, timezone);
+
+      const { data: goalData, error: goalError } = await (supabase as any)
         .from("goals")
         .insert({
           user_id: user.id,
           title: newTitle,
           description: newDescription,
-          target_date: new Date(newTargetDate).toISOString(),
-          pillars: [pillar1.trim(), pillar2.trim(), pillar3.trim()],
+          target_date: calculatedTarget,
+          duration_days: resolvedDuration,
+          pillars: [],
           status: "active",
         })
         .select()
         .single();
 
-      if (error) throw error;
+      if (goalError) throw goalError;
 
-      setGoal(data as any);
+      const pillarRows = trimmedPillars.map((title, idx) => ({
+        goal_id: goalData.id,
+        title,
+        position: idx + 1,
+      }));
+
+      const { data: pillarsData, error: pillarsError } = await (supabase as any)
+        .from("goal_pillars")
+        .insert(pillarRows)
+        .select();
+
+      if (pillarsError) {
+        // Rollback goal creation to avoid orphaned active goal
+        await (supabase as any).from("goals").delete().eq("id", goalData.id);
+        throw pillarsError;
+      }
+
+      const newGoal = {
+        ...goalData,
+        goal_pillars: pillarsData,
+      };
+
+      setGoal(newGoal);
       setNewTitle("");
       setNewDescription("");
-      setNewTargetDate("");
-      setPillar1("");
-      setPillar2("");
-      setPillar3("");
+      setSelectedDurationOption(365);
+      setCustomDays("");
+      setPillars(["", "", ""]);
       toast.success("Focus path locked successfully!");
-      await fetchLogs(data.id);
+      await fetchLogs(goalData.id);
       await refreshActiveGoal();
     } catch (err: any) {
       console.error("Error creating goal:", err.message);
@@ -472,7 +537,7 @@ export default function Dashboard() {
               <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Setup Terminal</span>
               <h1 className="font-heading text-2xl font-extrabold tracking-tight">Lock Your Goal Path</h1>
               <p className="text-xs text-txt-secondary">
-                You can only walk one path at a time. Define your active goal and exactly three action pillars to commit.
+                You can only walk one path at a time. Define your active goal and 1–5 daily action pillars to commit.
               </p>
             </div>
 
@@ -501,49 +566,102 @@ export default function Dashboard() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Target Date</label>
-                <input
-                  type="date"
-                  required
-                  value={newTargetDate}
-                  onChange={(e) => setNewTargetDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-mono"
-                />
+              <div className="space-y-2">
+                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">Goal Duration</label>
+                <div className="flex bg-bg-base border border-border-line rounded-lg p-0.5 gap-0.5">
+                  {([7, 30, 90, 365, "custom"] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDurationOption(opt);
+                      }}
+                      className={`flex-1 py-1.5 text-[9px] font-bold rounded transition-all cursor-pointer ${
+                        selectedDurationOption === opt
+                          ? "bg-txt-primary text-bg-base shadow-sm animate-none"
+                          : "text-txt-secondary hover:text-txt-primary hover:bg-border-line/45"
+                      }`}
+                    >
+                      {opt === "custom" ? "Custom" : `${opt} Days`}
+                    </button>
+                  ))}
+                </div>
+
+                {selectedDurationOption === "custom" && (
+                  <div className="space-y-1.5 mt-2">
+                    <input
+                      type="number"
+                      required
+                      placeholder="Enter custom duration (1-365 days)"
+                      value={customDays}
+                      onChange={(e) => setCustomDays(e.target.value)}
+                      min={1}
+                      max={365}
+                      className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-mono"
+                    />
+                    {getDurationError() && (
+                      <p className="text-[10px] text-missed font-medium">
+                        {getDurationError()}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2.5 pt-2 border-t border-border-line/60">
-                <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Three Daily Action Pillars</span>
+                <div className="flex justify-between items-center">
+                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Daily Action Pillars (1–5)</span>
+                  <span className="text-[10px] font-mono text-txt-secondary">{pillars.length} / 5</span>
+                </div>
                 
-                <input
-                  type="text"
-                  required
-                  placeholder="Pillar 1: Code Rust endpoints 2 hours daily"
-                  value={pillar1}
-                  onChange={(e) => setPillar1(e.target.value)}
-                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Pillar 2: Read 1 chapter of Rust programming book"
-                  value={pillar2}
-                  onChange={(e) => setPillar2(e.target.value)}
-                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Pillar 3: Write 3 integration tests for API handlers"
-                  value={pillar3}
-                  onChange={(e) => setPillar3(e.target.value)}
-                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
-                />
+                <div className="space-y-2">
+                  {pillars.map((pillar, idx) => (
+                    <div key={idx} className="flex gap-2 items-center">
+                      <span className="text-xs font-mono text-txt-secondary shrink-0 w-4">{idx + 1}.</span>
+                      <input
+                        type="text"
+                        required
+                        placeholder={`Pillar ${idx + 1}: e.g. Action metric...`}
+                        value={pillar}
+                        onChange={(e) => {
+                          const updated = [...pillars];
+                          updated[idx] = e.target.value;
+                          setPillars(updated);
+                        }}
+                        className="flex-1 px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
+                      />
+                      {pillars.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = pillars.filter((_, i) => i !== idx);
+                            setPillars(updated);
+                          }}
+                          className="p-2 border border-border-line hover:bg-missed/10 text-txt-secondary hover:text-missed rounded-lg transition-all cursor-pointer flex items-center justify-center bg-transparent shrink-0"
+                          title="Remove pillar"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {pillars.length < 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setPillars([...pillars, ""])}
+                    className="mt-1 w-full py-1.5 border border-dashed border-border-line hover:border-focus text-txt-secondary hover:text-focus text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 bg-transparent"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Action Pillar</span>
+                  </button>
+                )}
               </div>
 
               <button
                 type="submit"
-                disabled={creatingGoal}
+                disabled={creatingGoal || (selectedDurationOption === "custom" && !!getDurationError())}
                 className="w-full py-2.5 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50 mt-4"
               >
                 {creatingGoal ? "Initializing Path..." : "Lock Focus Path"}
@@ -679,9 +797,16 @@ export default function Dashboard() {
 
                 {/* Action Pillars cards */}
                 <div className="space-y-4">
-                  <h3 className="text-xs font-bold text-txt-primary uppercase tracking-wider">3 Key Action Pillars</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    {goal.pillars.map((pillar, idx) => (
+                  <h3 className="text-xs font-bold text-txt-primary uppercase tracking-wider">
+                    {displayPillars.length} Key Action Pillars
+                  </h3>
+                  <div 
+                    className="grid grid-cols-1 gap-5"
+                    style={{
+                      gridTemplateColumns: displayPillars.length > 1 ? `repeat(auto-fit, minmax(200px, 1fr))` : '1fr'
+                    }}
+                  >
+                    {displayPillars.map((pillar, idx) => (
                       <div key={idx} className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2">
                         <span className="block font-mono text-[10px] text-focus font-bold">PILLAR 0{idx + 1}</span>
                         <p className="text-xs font-semibold text-txt-primary leading-relaxed">{pillar}</p>
@@ -826,6 +951,20 @@ export default function Dashboard() {
               </div>
 
               <form onSubmit={handleLogSubmit} className="space-y-4">
+                <div className="space-y-1.5 pt-1">
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">
+                    {isFlexible ? "Flexible" : "Legacy"} Action Pillars
+                  </label>
+                  <div className="bg-bg-base border border-border-line rounded-lg p-3 space-y-2">
+                    {displayPillars.map((pillar, idx) => (
+                      <div key={idx} className="flex items-start gap-2 text-xs">
+                        <span className="w-1.5 h-1.5 rounded-full bg-focus shrink-0 mt-1.5" />
+                        <span className="text-txt-primary font-medium">{pillar}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">How was your day?</label>
                   <select

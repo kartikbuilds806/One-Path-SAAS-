@@ -111,7 +111,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setActiveGoal({
         id: "demo-goal",
         title: "Launch One Path SaaS",
-        target_date: new Date(Date.now() + 12 * 86400000).toISOString(),
+        target_date: new Date(Date.now() + 30 * 86400000).toISOString(),
+        duration_days: 30,
         status: "active",
         created_at: new Date().toISOString(),
         pillars: ["Launch marketing site", "Complete billing integration", "Test real-time chat"]
@@ -120,7 +121,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     try {
-      const { data, error } = await supabase
+      const { data, error } = await (supabase as any)
         .from("goals")
         .select("*")
         .eq("user_id", userId)
@@ -128,7 +129,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .maybeSingle();
 
       if (error) throw error;
-      setActiveGoal(data);
+
+      let goalWithPillars = data;
+      if (data) {
+        const { data: pillarsData, error: pillarsError } = await (supabase as any)
+          .from("goal_pillars")
+          .select("*")
+          .eq("goal_id", data.id);
+
+        if (!pillarsError && pillarsData) {
+          goalWithPillars = {
+            ...data,
+            goal_pillars: pillarsData,
+          };
+        } else {
+          console.warn("AuthContext: Could not fetch goal_pillars (migration might not be applied yet):", pillarsError?.message);
+          goalWithPillars = {
+            ...data,
+            goal_pillars: [],
+          };
+        }
+      }
+
+      setActiveGoal(goalWithPillars);
     } catch (err: any) {
       console.error("AuthContext: Error fetching active goal:", err.message);
       setActiveGoal(null);
@@ -163,7 +186,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setActiveGoal({
           id: "demo-goal",
           title: "Launch One Path SaaS",
-          target_date: new Date(Date.now() + 12 * 86400000).toISOString(),
+          target_date: new Date(Date.now() + 30 * 86400000).toISOString(),
+          duration_days: 30,
           status: "active",
           created_at: new Date().toISOString(),
           pillars: ["Launch marketing site", "Complete billing integration", "Test real-time chat"]

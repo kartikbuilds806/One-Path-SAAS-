@@ -22,6 +22,10 @@ interface Goal {
   id: string;
   title: string;
   pillars: string[];
+  goal_pillars?: Array<{
+    title: string;
+    position: number;
+  }>;
 }
 
 interface DailyLog {
@@ -172,7 +176,12 @@ function buildMorningEmail(
   partnerStatus: { partnerName: string; status: string } | null,
   unsubscribeUrl: string,
 ): { subject: string; html: string } {
-  const pillarsHtml = goal.pillars
+  const isFlexible = goal.goal_pillars && goal.goal_pillars.length > 0;
+  const pillarsToRender = isFlexible
+    ? [...(goal.goal_pillars || [])].sort((a, b) => a.position - b.position).map((gp) => gp.title)
+    : goal.pillars;
+
+  const pillarsHtml = pillarsToRender
     .map(
       (p) =>
         `<span style="display:inline-block;background:#f0fdf4;color:#166534;font-size:11px;font-weight:600;padding:4px 10px;border-radius:20px;margin:2px 3px 2px 0;border:1px solid #bbf7d0;">${p}</span>`,
@@ -404,7 +413,7 @@ Deno.serve(async (req) => {
         // Fetch active goal (needed for all notification types)
         const { data: goals } = await supabase
           .from("goals")
-          .select("id, title, pillars")
+          .select("id, title, pillars, goal_pillars(title, position)")
           .eq("user_id", profile.id)
           .eq("status", "active")
           .limit(1);

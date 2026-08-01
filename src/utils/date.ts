@@ -70,3 +70,61 @@ export function getDaysRemaining(targetDateStr: string, timezone: string): numbe
     return Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
   }
 }
+
+/**
+ * Calculates a target date in the user's timezone based on a duration in days.
+ * Returns ISO string representation of midnight in target timezone.
+ */
+export function calculateTargetDate(durationDays: number, timezone: string): string {
+  try {
+    const now = new Date();
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone || "UTC",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    });
+
+    const parts = formatter.formatToParts(now);
+    const val = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+
+    // 1. Calculate the target calendar date in target timezone
+    // Construct a Date object representing today at UTC midnight
+    const targetMidnightUTC = new Date(
+      Date.UTC(Number(val.year), Number(val.month) - 1, Number(val.day))
+    );
+    // Add the duration days to get target calendar date
+    targetMidnightUTC.setUTCDate(targetMidnightUTC.getUTCDate() + durationDays);
+
+    const targetYear = targetMidnightUTC.getUTCFullYear();
+    const targetMonth = targetMidnightUTC.getUTCMonth() + 1;
+    const targetDay = targetMidnightUTC.getUTCDate();
+
+    // 2. Start with UTC Noon on that target date guess
+    let targetDate = new Date(Date.UTC(targetYear, targetMonth - 1, targetDay, 12, 0, 0));
+
+    // 3. Format this targetDate in the user's timezone to verify if it lands on the correct day
+    const checkParts = formatter.formatToParts(targetDate);
+    const checkVal = Object.fromEntries(checkParts.map((p) => [p.type, p.value]));
+
+    const checkYear = Number(checkVal.year);
+    const checkMonth = Number(checkVal.month);
+    const checkDay = Number(checkVal.day);
+
+    // Compare check date with target date
+    if (checkYear !== targetYear || checkMonth !== targetMonth || checkDay !== targetDay) {
+      const checkTime = Date.UTC(checkYear, checkMonth - 1, checkDay);
+      const targetTime = Date.UTC(targetYear, targetMonth - 1, targetDay);
+      const diffMs = targetTime - checkTime;
+      targetDate = new Date(targetDate.getTime() + diffMs);
+    }
+
+    return targetDate.toISOString();
+  } catch (e) {
+    // TODO: falls back to local time, not user timezone, in case it needs revisiting later
+    const target = new Date();
+    target.setDate(target.getDate() + durationDays);
+    return target.toISOString();
+  }
+}
+

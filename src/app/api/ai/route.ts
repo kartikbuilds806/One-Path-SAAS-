@@ -4,9 +4,9 @@ export async function POST(req: NextRequest) {
   try {
     const { goalTitle, pillars } = await req.json();
 
-    if (!goalTitle || !pillars || !Array.isArray(pillars) || pillars.length !== 3) {
+    if (!goalTitle || !pillars || !Array.isArray(pillars) || pillars.length < 1 || pillars.length > 5) {
       return NextResponse.json(
-        { error: "Goal title and exactly 3 action pillars are required." },
+        { error: "Goal title and between 1 and 5 action pillars are required." },
         { status: 400 }
       );
     }
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         valid: true,
         feasibilityScore: 85,
-        analysis: "Your goal and action pillars are highly focused and measurable. Setting exactly three constraints prevents cognitive fragmentation.",
+        analysis: "Your goal and action pillars are highly focused and measurable. Setting clear daily constraints prevents cognitive fragmentation.",
         suggestions: [
           "Ensure 'daily action' occurs at similar times to form automatic neurological habit loops.",
           "Keep checking in with your accountability partner to maintain commitment accountability."
@@ -36,11 +36,11 @@ export async function POST(req: NextRequest) {
         messages: [
           {
             role: "system",
-            content: "You are an elite productivity counselor. Analyze the user's goal and their 3 daily action pillars. Return a JSON object containing: { valid: boolean, feasibilityScore: number (0-100), analysis: string, suggestions: string[] }."
+            content: "You are an elite productivity counselor. Analyze the user's goal and their daily action pillars (between 1 and 5). Return a JSON object containing: { valid: boolean, feasibilityScore: number (0-100), analysis: string, suggestions: string[] }."
           },
           {
             role: "user",
-            content: `Goal: ${goalTitle}\nPillars:\n1. ${pillars[0]}\n2. ${pillars[1]}\n3. ${pillars[2]}`
+            content: `Goal: ${goalTitle}\nPillars:\n${pillars.map((p, i) => `${i + 1}. ${p}`).join("\n")}`
           }
         ],
         response_format: { type: "json_object" }
