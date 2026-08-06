@@ -128,3 +128,31 @@ export function calculateTargetDate(durationDays: number, timezone: string): str
   }
 }
 
+/**
+ * Adds a number of days to a YYYY-MM-DD date string, returning a new YYYY-MM-DD date string.
+ * This performs pure calendar arithmetic using UTC dates to avoid any timezone/DST shifts.
+ */
+export function addDaysToDateString(dateStr: string, days: number): string {
+  try {
+    const parts = dateStr.split("-");
+    const year = Number(parts[0]);
+    const month = Number(parts[1]) - 1; // 0-indexed month
+    const day = Number(parts[2]);
+
+    const date = new Date(Date.UTC(year, month, day));
+    date.setUTCDate(date.getUTCDate() + days);
+
+    const y = date.getUTCFullYear();
+    const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(date.getUTCDate()).padStart(2, "0");
+
+    return `${y}-${m}-${d}`;
+  } catch (e) {
+    // Fallback if parsing fails
+    const date = new Date(dateStr);
+    date.setDate(date.getDate() + days);
+    return date.toISOString().split("T")[0];
+  }
+}
+
+

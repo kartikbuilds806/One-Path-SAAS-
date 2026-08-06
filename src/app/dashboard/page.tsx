@@ -8,12 +8,22 @@ import canvasConfetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
-import { calculateTargetDate } from "@/utils/date";
+import { calculateTargetDate, getZonedDateString, addDaysToDateString } from "@/utils/date";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { fadeUpVariant, staggerContainer, stepTransitionVariant } from "@/lib/motion";
+import { DonutChart } from "@/components/ui/donut-chart";
 
 interface DayLog {
   dateStr: string;
   status: "focus" | "distraction" | "missed" | "empty";
   actionText: string;
+}
+
+interface HeatmapTile {
+  dateStr: string;
+  status: "focus" | "distraction" | "missed" | "empty" | "not_reached" | "blank";
 }
 
 interface Goal {
@@ -37,21 +47,22 @@ interface Goal {
 
 export default function Dashboard() {
   const { user, profile, loading: authLoading, refreshActiveGoal } = useAuth();
-  
+
   const [goal, setGoal] = useState<Goal | null>(null);
   const [logs, setLogs] = useState<DayLog[]>([]);
   const [loadingGoal, setLoadingGoal] = useState(true);
+  const [showAnnualView, setShowAnnualView] = useState(false);
 
   // Modal displays
   const [showLogModal, setShowLogModal] = useState(false);
   const [showAbandonModal, setShowAbandonModal] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
   const [completingGoal, setCompletingGoal] = useState(false);
-  
+
   // Log form states
   const [logStatus, setLogStatus] = useState<"focus" | "distraction" | "missed">("focus");
   const [logActionText, setLogActionText] = useState("");
-  
+
   // Abandon form states
   const [abandonReason, setAbandonReason] = useState("");
   const [abandonLesson, setAbandonLesson] = useState("");
@@ -63,6 +74,8 @@ export default function Dashboard() {
   const [customDays, setCustomDays] = useState("");
   const [pillars, setPillars] = useState<string[]>(["", "", ""]);
   const [creatingGoal, setCreatingGoal] = useState(false);
+  const [wizardStep, setWizardStep] = useState(1);
+  const [wizardDirection, setWizardDirection] = useState(1); // 1 = forward, -1 = backward
 
   const getDurationError = (): string | null => {
     if (selectedDurationOption !== "custom") return null;
@@ -118,7 +131,7 @@ export default function Dashboard() {
       const today = new Date();
       const initialLogs: DayLog[] = [];
       const dbLogsMap = new Map<string, any>();
-      
+
       if (data) {
         (data as any[]).forEach((log) => {
           dbLogsMap.set(log.date, log);
@@ -130,7 +143,7 @@ export default function Dashboard() {
         const d = new Date(today);
         d.setDate(today.getDate() - i);
         const dateStr = d.toISOString().split("T")[0];
-        
+
         const dbLog = dbLogsMap.get(dateStr);
         if (dbLog) {
           initialLogs.push({
@@ -172,17 +185,17 @@ export default function Dashboard() {
     let currentStreak = 0;
     const todayStr = new Date().toISOString().split("T")[0];
     const yesterdayStr = new Date(Date.now() - 86400000).toISOString().split("T")[0];
-    
+
     const nonEmptyLogs = logsArray.filter(l => l.status !== "empty");
     const sortedLogs = [...nonEmptyLogs].sort((a, b) => b.dateStr.localeCompare(a.dateStr));
-    
+
     if (sortedLogs.length === 0) return 0;
-    
+
     const todayLog = sortedLogs.find(l => l.dateStr === todayStr);
     const yesterdayLog = sortedLogs.find(l => l.dateStr === yesterdayStr);
-    
+
     let startDateIndex = -1;
-    
+
     if (todayLog) {
       if (todayLog.status !== "focus") {
         return 0; // Today breaks the streak
@@ -196,22 +209,22 @@ export default function Dashboard() {
     } else {
       return 0; // No logs today or yesterday
     }
-    
+
     if (startDateIndex === -1) return 0;
 
     let expectedDate = new Date(sortedLogs[startDateIndex].dateStr);
-    
+
     for (let i = startDateIndex; i < sortedLogs.length; i++) {
       const log = sortedLogs[i];
       const logDate = new Date(log.dateStr);
-      
+
       const diffTime = Math.abs(expectedDate.getTime() - logDate.getTime());
       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      
+
       if (diffDays > 1 && i > startDateIndex) {
         break; // Gap in log dates breaks streak
       }
-      
+
       if (log.status === "focus") {
         currentStreak++;
         expectedDate = logDate;
@@ -219,7 +232,7 @@ export default function Dashboard() {
         break; // Missed/Distraction breaks streak
       }
     }
-    
+
     return currentStreak;
   };
 
@@ -399,6 +412,7 @@ export default function Dashboard() {
       setSelectedDurationOption(365);
       setCustomDays("");
       setPillars(["", "", ""]);
+      setWizardStep(1);
       toast.success("Focus path locked successfully!");
       await fetchLogs(goalData.id);
       await refreshActiveGoal();
@@ -476,7 +490,7 @@ export default function Dashboard() {
     try {
       const session = await supabase.auth.getSession();
       const token = session.data.session?.access_token;
-      
+
       if (!token) {
         throw new Error("No active authentication session found.");
       }
@@ -509,6 +523,74 @@ export default function Dashboard() {
     }
   };
 
+  // Derived heatmap tiles aligned to goal start date
+  const getHeatmapTiles = (): HeatmapTile[] => {
+    if (!goal) return [];
+
+    const timezone = profile?.timezone || "UTC";
+    const goalStartDate = new Date(goal.created_at);
+    const goalStartStr = getZonedDateString(goalStartDate, timezone);
+    const todayStr = getZonedDateString(new Date(), timezone);
+
+    const activeDuration = showAnnualView ? 365 : goal.duration_days;
+    const totalCells = Math.ceil(activeDuration / 7) * 7;
+
+    const dbLogsMap = new Map<string, DayLog>();
+    logs.forEach((l) => {
+      if (l.status !== "empty") {
+        dbLogsMap.set(l.dateStr, l);
+      }
+    });
+
+    const tiles: HeatmapTile[] = [];
+
+    for (let i = 0; i < totalCells; i++) {
+      if (i < activeDuration) {
+        const cellDateStr = addDaysToDateString(goalStartStr, i);
+        const isFuture = cellDateStr > todayStr;
+
+        if (isFuture) {
+          tiles.push({
+            dateStr: cellDateStr,
+            status: "not_reached",
+          });
+        } else {
+          const dbLog = dbLogsMap.get(cellDateStr);
+          if (dbLog) {
+            tiles.push({
+              dateStr: cellDateStr,
+              status: dbLog.status,
+            });
+          } else {
+            tiles.push({
+              dateStr: cellDateStr,
+              status: "empty",
+            });
+          }
+        }
+      } else {
+        tiles.push({
+          dateStr: "",
+          status: "blank",
+        });
+      }
+    }
+
+    return tiles;
+  };
+
+  const heatmapTiles = getHeatmapTiles();
+
+  // Dynamically count explicit outcome logs for the donut chart breakdown
+  const focusCount = logs.filter((l) => l.status === "focus").length;
+  const distractionCount = logs.filter((l) => l.status === "distraction").length;
+  const missedCount = logs.filter((l) => l.status === "missed").length;
+
+  // Validation helpers for Wizard Steps
+  const isStep1Valid = newTitle.trim() !== "";
+  const isStep2Valid = selectedDurationOption === "custom" ? (customDays.trim() !== "" && !getDurationError()) : true;
+  const isStep3Valid = pillars.length >= 1 && pillars.length <= 5 && pillars.every(p => p.trim() !== "");
+
   if (authLoading || loadingGoal) {
     return (
       <div className="flex bg-bg-base min-h-screen text-txt-primary">
@@ -532,7 +614,7 @@ export default function Dashboard() {
       <main className="flex-1 overflow-y-auto px-8 py-10 space-y-8">
         {!goal ? (
           /* SETUP ACTIVE GOAL PATH WIZARD */
-          <section className="max-w-xl mx-auto space-y-6 pt-6">
+          <div className="max-w-xl mx-auto space-y-6 pt-6">
             <div className="text-center space-y-2">
               <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Setup Terminal</span>
               <h1 className="font-heading text-2xl font-extrabold tracking-tight">Lock Your Goal Path</h1>
@@ -541,133 +623,263 @@ export default function Dashboard() {
               </p>
             </div>
 
-            <form onSubmit={handleGoalCreateSubmit} className="bg-card border border-border-line rounded-xl p-6 shadow-premium space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Goal Title</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Master Rust Backend Architecture"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
-                />
+            <Card className="p-7 relative overflow-hidden space-y-6">
+              {/* Wizard Shell: Progress Indicator */}
+              <div className="space-y-3">
+                <div className="flex justify-between items-center text-[10px] font-mono text-txt-secondary font-bold uppercase tracking-wider">
+                  <span>Step {wizardStep} of 4</span>
+                  <span>
+                    {wizardStep === 1 && "Path Blueprint"}
+                    {wizardStep === 2 && "Duration Commit"}
+                    {wizardStep === 3 && "Action Pillars"}
+                    {wizardStep === 4 && "Review & Lock"}
+                  </span>
+                </div>
+                <div className="flex gap-2 w-full">
+                  {[1, 2, 3, 4].map((step) => {
+                    const isActive = step <= wizardStep;
+                    return (
+                      <div
+                        key={step}
+                        className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${
+                          isActive ? "bg-txt-primary" : "bg-border-line/45"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Description</label>
-                <textarea
-                  required
-                  placeholder="What does success look like?"
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  rows={2}
-                  className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
-                />
-              </div>
+              {/* Wizard Step Content with AnimatePresence */}
+              <div className="min-h-[220px] flex flex-col justify-between">
+                <AnimatePresence mode="wait" custom={wizardDirection}>
+                  <motion.div
+                    key={wizardStep}
+                    custom={wizardDirection}
+                    variants={stepTransitionVariant}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    className="space-y-4"
+                  >
+                    {wizardStep === 1 && (
+                      <div className="space-y-4 text-left">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Goal Title</label>
+                          <Input
+                            type="text"
+                            placeholder="e.g. Master Rust Backend Architecture"
+                            value={newTitle}
+                            onChange={(e) => setNewTitle(e.target.value)}
+                            className="text-xs font-semibold"
+                          />
+                        </div>
 
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">Goal Duration</label>
-                <div className="flex bg-bg-base border border-border-line rounded-lg p-0.5 gap-0.5">
-                  {([7, 30, 90, 365, "custom"] as const).map((opt) => (
-                    <button
-                      key={opt}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Description</label>
+                          <textarea
+                            placeholder="What does success look like?"
+                            value={newDescription}
+                            onChange={(e) => setNewDescription(e.target.value)}
+                            rows={3}
+                            className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs transition-colors duration-200"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {wizardStep === 2 && (
+                      <div className="space-y-4 text-left">
+                        <div className="space-y-2">
+                          <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">Goal Duration</label>
+                          <div className="flex bg-bg-base border border-border-line rounded-lg p-0.5 gap-0.5">
+                            {([7, 30, 90, 365, "custom"] as const).map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setSelectedDurationOption(opt)}
+                                className={`flex-1 py-1.5 text-[9px] font-bold rounded transition-all cursor-pointer ${
+                                  selectedDurationOption === opt
+                                    ? "bg-txt-primary text-bg-base shadow-sm animate-none"
+                                    : "text-txt-secondary hover:text-txt-primary hover:bg-border-line/45"
+                                }`}
+                              >
+                                {opt === "custom" ? "Custom" : `${opt} Days`}
+                              </button>
+                            ))}
+                          </div>
+
+                          {selectedDurationOption === "custom" && (
+                            <div className="space-y-1.5 mt-4">
+                              <Input
+                                type="number"
+                                placeholder="Enter custom duration (1-365 days)"
+                                value={customDays}
+                                onChange={(e) => setCustomDays(e.target.value)}
+                                min={1}
+                                max={365}
+                                className="text-xs font-mono"
+                              />
+                              {getDurationError() && (
+                                <p className="text-[10px] text-missed font-medium">
+                                  {getDurationError()}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {wizardStep === 3 && (
+                      <div className="space-y-4 text-left">
+                        <div className="flex justify-between items-center">
+                          <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Daily Action Pillars (1–5)</label>
+                          <span className="text-[10px] font-mono text-txt-secondary">{pillars.length} / 5</span>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          {pillars.map((pillar, idx) => (
+                            <div key={idx} className="flex gap-2 items-center">
+                              <span className="text-xs font-mono text-txt-secondary shrink-0 w-4">{idx + 1}.</span>
+                              <Input
+                                type="text"
+                                placeholder={`Pillar ${idx + 1}: e.g. Action metric...`}
+                                value={pillar}
+                                onChange={(e) => {
+                                  const updated = [...pillars];
+                                  updated[idx] = e.target.value;
+                                  setPillars(updated);
+                                }}
+                                className="flex-1 text-xs font-medium"
+                              />
+                              {pillars.length > 1 && (
+                                <Button
+                                  key={`remove-btn-${idx}`}
+                                  variant="outline"
+                                  size="sm"
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = pillars.filter((_, i) => i !== idx);
+                                    setPillars(updated);
+                                  }}
+                                  className="px-2 h-9 border border-border-line hover:bg-missed/10 text-txt-secondary hover:text-missed rounded-lg transition-all cursor-pointer flex items-center justify-center bg-transparent shrink-0"
+                                  title="Remove pillar"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        {pillars.length < 5 && (
+                          <Button
+                            variant="outline"
+                            type="button"
+                            onClick={() => setPillars([...pillars, ""])}
+                            className="w-full border-dashed py-1.5 border-border-line hover:border-focus text-txt-secondary hover:text-focus text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 bg-transparent"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Action Pillar</span>
+                          </Button>
+                        )}
+                      </div>
+                    )}
+
+                    {wizardStep === 4 && (
+                      <div className="space-y-4 text-left">
+                        <span className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">Confirm Path Details</span>
+                        <div className="bg-bg-base border border-border-line rounded-lg p-5 space-y-4 text-left">
+                          <div>
+                            <span className="block text-[9px] font-bold text-txt-secondary uppercase tracking-wider">Goal Title</span>
+                            <span className="text-sm font-semibold text-txt-primary">{newTitle}</span>
+                          </div>
+
+                          {newDescription && (
+                            <div>
+                              <span className="block text-[9px] font-bold text-txt-secondary uppercase tracking-wider">Description</span>
+                              <p className="text-xs text-txt-secondary leading-relaxed mt-0.5">{newDescription}</p>
+                            </div>
+                          )}
+
+                          <div>
+                            <span className="block text-[9px] font-bold text-txt-secondary uppercase tracking-wider">Duration Commitment</span>
+                            <span className="text-xs font-mono font-semibold text-txt-primary">
+                              {selectedDurationOption === "custom" ? `${customDays} Days (Custom)` : `${selectedDurationOption} Days`}
+                            </span>
+                          </div>
+
+                          <div className="border-t border-border-line/60 pt-3">
+                            <span className="block text-[9px] font-bold text-txt-secondary uppercase tracking-wider mb-2">Daily Action Pillars</span>
+                            <div className="space-y-1.5">
+                              {pillars.map((p, idx) => (
+                                <div key={idx} className="flex gap-2 items-start text-xs text-txt-primary">
+                                  <span className="font-mono text-txt-secondary shrink-0">{idx + 1}.</span>
+                                  <span className="font-medium">{p}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+
+                {/* Bottom Navigation Controls */}
+                <div className="flex justify-between items-center pt-4 border-t border-border-line/60 mt-6 gap-4">
+                  {wizardStep > 1 ? (
+                    <Button
+                      key="back-btn"
+                      variant="outline"
                       type="button"
                       onClick={() => {
-                        setSelectedDurationOption(opt);
+                        setWizardDirection(-1);
+                        setWizardStep((prev) => prev - 1);
                       }}
-                      className={`flex-1 py-1.5 text-[9px] font-bold rounded transition-all cursor-pointer ${
-                        selectedDurationOption === opt
-                          ? "bg-txt-primary text-bg-base shadow-sm animate-none"
-                          : "text-txt-secondary hover:text-txt-primary hover:bg-border-line/45"
-                      }`}
+                      className="flex-1 text-xs"
                     >
-                      {opt === "custom" ? "Custom" : `${opt} Days`}
-                    </button>
-                  ))}
-                </div>
+                      Back
+                    </Button>
+                  ) : (
+                    <div key="empty-spacer" className="flex-1" />
+                  )}
 
-                {selectedDurationOption === "custom" && (
-                  <div className="space-y-1.5 mt-2">
-                    <input
-                      type="number"
-                      required
-                      placeholder="Enter custom duration (1-365 days)"
-                      value={customDays}
-                      onChange={(e) => setCustomDays(e.target.value)}
-                      min={1}
-                      max={365}
-                      className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-mono"
-                    />
-                    {getDurationError() && (
-                      <p className="text-[10px] text-missed font-medium">
-                        {getDurationError()}
-                      </p>
-                    )}
-                  </div>
-                )}
+                  {wizardStep < 4 ? (
+                    <Button
+                      key="continue-btn"
+                      variant="default"
+                      type="button"
+                      disabled={
+                        (wizardStep === 1 && !isStep1Valid) ||
+                        (wizardStep === 2 && !isStep2Valid) ||
+                        (wizardStep === 3 && !isStep3Valid)
+                      }
+                      onClick={() => {
+                        setWizardDirection(1);
+                        setWizardStep((prev) => prev + 1);
+                      }}
+                      className="flex-1 text-xs"
+                    >
+                      Continue
+                    </Button>
+                  ) : (
+                    <Button
+                      key="submit-btn"
+                      variant="default"
+                      type="button"
+                      disabled={creatingGoal}
+                      onClick={handleGoalCreateSubmit}
+                      className="flex-1 text-xs"
+                    >
+                      {creatingGoal ? "Initializing Path..." : "Lock Focus Path"}
+                    </Button>
+                  )}
+                </div>
               </div>
-
-              <div className="space-y-2.5 pt-2 border-t border-border-line/60">
-                <div className="flex justify-between items-center">
-                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Daily Action Pillars (1–5)</span>
-                  <span className="text-[10px] font-mono text-txt-secondary">{pillars.length} / 5</span>
-                </div>
-                
-                <div className="space-y-2">
-                  {pillars.map((pillar, idx) => (
-                    <div key={idx} className="flex gap-2 items-center">
-                      <span className="text-xs font-mono text-txt-secondary shrink-0 w-4">{idx + 1}.</span>
-                      <input
-                        type="text"
-                        required
-                        placeholder={`Pillar ${idx + 1}: e.g. Action metric...`}
-                        value={pillar}
-                        onChange={(e) => {
-                          const updated = [...pillars];
-                          updated[idx] = e.target.value;
-                          setPillars(updated);
-                        }}
-                        className="flex-1 px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
-                      />
-                      {pillars.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const updated = pillars.filter((_, i) => i !== idx);
-                            setPillars(updated);
-                          }}
-                          className="p-2 border border-border-line hover:bg-missed/10 text-txt-secondary hover:text-missed rounded-lg transition-all cursor-pointer flex items-center justify-center bg-transparent shrink-0"
-                          title="Remove pillar"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {pillars.length < 5 && (
-                  <button
-                    type="button"
-                    onClick={() => setPillars([...pillars, ""])}
-                    className="mt-1 w-full py-1.5 border border-dashed border-border-line hover:border-focus text-txt-secondary hover:text-focus text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 bg-transparent"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add Action Pillar</span>
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="submit"
-                disabled={creatingGoal || (selectedDurationOption === "custom" && !!getDurationError())}
-                className="w-full py-2.5 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50 mt-4"
-              >
-                {creatingGoal ? "Initializing Path..." : "Lock Focus Path"}
-              </button>
-            </form>
-          </section>
+            </Card>
+          </div>
         ) : (
           /* ACTIVE FOCUS PANEL BOARD */
           <>
@@ -705,222 +917,296 @@ export default function Dashboard() {
             </section>
 
             {/* Dashboard grid stats */}
-            <section className="grid grid-cols-1 md:grid-cols-4 gap-5">
-              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
-                <div className="flex justify-between items-center text-focus">
-                  <Flame className="w-5 h-5" />
-                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Streak</span>
-                </div>
-                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Current Focus Streak</span>
-                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{streak} days</span>
-              </div>
+            <motion.section
+              variants={staggerContainer}
+              initial="hidden"
+              animate="visible"
+              className="grid grid-cols-1 md:grid-cols-4 gap-5"
+            >
+              <motion.div variants={fadeUpVariant}>
+                <Card variant="hero" className="p-6 relative overflow-hidden">
+                  <div className="flex justify-between items-center opacity-85">
+                    <Flame className="w-5 h-5" />
+                    <span className="text-[9px] font-bold bg-bg-base/15 text-bg-base px-2 py-0.5 rounded-full font-mono">Streak</span>
+                  </div>
+                  <span className="block text-[10px] font-bold opacity-80 uppercase tracking-wider mt-4">Current Focus Streak</span>
+                  <span className="block font-mono text-3xl font-extrabold mt-1">{streak} days</span>
+                </Card>
+              </motion.div>
 
-              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
-                <div className="flex justify-between items-center text-focus">
-                  <Activity className="w-5 h-5" />
-                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Efficiency</span>
-                </div>
-                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Focus Consistency</span>
-                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{consistency}%</span>
-              </div>
+              <motion.div variants={fadeUpVariant}>
+                <Card className="p-6 relative overflow-hidden">
+                  <div className="flex justify-between items-center text-txt-secondary">
+                    <Activity className="w-5 h-5" />
+                    <span className="text-[9px] font-bold bg-txt-primary/5 text-txt-secondary px-2 py-0.5 rounded-full font-mono">Efficiency</span>
+                  </div>
+                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider mt-4">Focus Consistency</span>
+                  <span className="block font-mono text-3xl font-extrabold text-txt-primary mt-1">{consistency}%</span>
+                </Card>
+              </motion.div>
 
-              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
-                <div className="flex justify-between items-center text-focus">
-                  <Calendar className="w-5 h-5" />
-                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Activity</span>
-                </div>
-                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Total Actions Logged</span>
-                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{totalLogged} days</span>
-              </div>
+              <motion.div variants={fadeUpVariant}>
+                <Card className="p-6 relative overflow-hidden">
+                  <div className="flex justify-between items-center text-txt-secondary">
+                    <Calendar className="w-5 h-5" />
+                    <span className="text-[9px] font-bold bg-txt-primary/5 text-txt-secondary px-2 py-0.5 rounded-full font-mono">Activity</span>
+                  </div>
+                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider mt-4">Total Actions Logged</span>
+                  <span className="block font-mono text-3xl font-extrabold text-txt-primary mt-1">{totalLogged} days</span>
+                </Card>
+              </motion.div>
 
-              <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2 relative overflow-hidden">
-                <div className="flex justify-between items-center text-focus">
-                  <Clock className="w-5 h-5" />
-                  <span className="text-[9px] font-bold bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono">Countdown</span>
-                </div>
-                <span className="block text-[10px] font-semibold text-txt-secondary uppercase tracking-wider">Days Active / Remaining</span>
-                <span className="block font-heading text-3xl font-extrabold font-mono text-txt-primary">{daysActive} / {daysRemaining} d</span>
-              </div>
-            </section>
+              <motion.div variants={fadeUpVariant}>
+                <Card className="p-6 relative overflow-hidden">
+                  <div className="flex justify-between items-center text-txt-secondary">
+                    <Clock className="w-5 h-5" />
+                    <span className="text-[9px] font-bold bg-txt-primary/5 text-txt-secondary px-2 py-0.5 rounded-full font-mono">Countdown</span>
+                  </div>
+                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider mt-4">Days Active / Remaining</span>
+                  <span className="block font-mono text-3xl font-extrabold text-txt-primary mt-1">{daysActive} / {daysRemaining} d</span>
+                </Card>
+              </motion.div>
+            </motion.section>
 
             {/* Core Layout split */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-              
+
               {/* Left panel: Heatmap and Pillars */}
-              <div className="lg:col-span-8 space-y-8">
-                
+              <motion.div
+                variants={staggerContainer}
+                initial="hidden"
+                animate="visible"
+                className="lg:col-span-8 space-y-8"
+              >
+
                 {/* Heatmap Section */}
-                <div className="bg-card border border-border-line rounded-xl p-6 shadow-premium space-y-4">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Annual Path Heatmap</span>
-                    <span className="text-[10px] font-mono text-txt-secondary">365 Days Grid</span>
-                  </div>
-                  
-                  {/* Heatmap grid */}
-                  <div className="grid grid-cols-52 gap-1.5 overflow-x-auto pb-2">
-                    {logs.map((log, i) => {
-                      let bgClass = "bg-bg-base hover:bg-border-line border border-border-line/20";
-                      if (log.status === "focus") bgClass = "bg-focus border border-focus/25 shadow-sm shadow-focus/10";
-                      else if (log.status === "distraction") bgClass = "bg-distraction border border-distraction/25 shadow-sm shadow-distraction/10";
-                      else if (log.status === "missed") bgClass = "bg-missed border border-missed/25 shadow-sm shadow-missed/10";
+                <motion.div variants={fadeUpVariant}>
+                  <Card className="p-7 space-y-4">
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">
+                        {showAnnualView ? "Annual Path Heatmap" : `${goal.duration_days}-Day Path Heatmap`}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowAnnualView(!showAnnualView)}
+                        className="text-[10px] h-7 py-1 px-2.5 font-mono"
+                      >
+                        {showAnnualView ? `View ${goal.duration_days}-day path` : "View full year"}
+                      </Button>
+                    </div>
 
-                      return (
-                        <div
-                          key={i}
-                          className={`aspect-square w-3.5 rounded transition-all cursor-pointer ${bgClass}`}
-                          title={`Date: ${log.dateStr} | Status: ${log.status}`}
-                        />
-                      );
-                    })}
-                  </div>
+                    {/* Heatmap grid */}
+                    <div className="grid grid-cols-7 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
+                      {heatmapTiles.map((log, i) => {
+                        if (log.status === "blank") {
+                          return (
+                            <div
+                              key={i}
+                              className="aspect-square w-3.5"
+                            />
+                          );
+                        }
 
-                  {/* Heatmap legend */}
-                  <div className="flex justify-end items-center gap-4 text-[10px] text-txt-secondary pt-2 border-t border-border-line/40">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded bg-focus inline-block" />
-                      <span>Focus</span>
+                        let bgClass = "bg-bg-base hover:bg-border-line border border-border-line/20";
+                        if (log.status === "focus") {
+                          bgClass = "bg-focus border border-focus/25 shadow-sm shadow-focus/10";
+                        } else if (log.status === "distraction") {
+                          bgClass = "bg-distraction border border-distraction/25 shadow-sm shadow-distraction/10";
+                        } else if (log.status === "missed") {
+                          bgClass = "bg-missed border border-missed/25 shadow-sm shadow-missed/10";
+                        } else if (log.status === "not_reached") {
+                          bgClass = "border border-dashed border-txt-secondary/35 bg-transparent cursor-not-allowed";
+                        }
+
+                        return (
+                          <div
+                            key={i}
+                            className={`aspect-square w-3.5 rounded transition-all cursor-pointer ${bgClass}`}
+                            title={log.status === "not_reached" ? `Date: ${log.dateStr} (Not yet reached)` : `Date: ${log.dateStr} | Status: ${log.status}`}
+                          />
+                        );
+                      })}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded bg-distraction inline-block" />
-                      <span>Distraction</span>
+
+                    {/* Heatmap legend */}
+                    <div className="flex justify-end items-center gap-4 text-[10px] text-txt-secondary pt-2 border-t border-border-line/40">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded bg-focus inline-block" />
+                        <span>Focus</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded bg-distraction inline-block" />
+                        <span>Distraction</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded bg-missed inline-block" />
+                        <span>Missed</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded bg-bg-base border border-border-line/40 inline-block" />
+                        <span>Empty</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded border border-dashed border-txt-secondary/35 bg-transparent inline-block" />
+                        <span>Not Reached</span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded bg-missed inline-block" />
-                      <span>Missed</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded bg-bg-base border border-border-line/40 inline-block" />
-                      <span>Empty</span>
-                    </div>
-                  </div>
-                </div>
+                  </Card>
+                </motion.div>
 
                 {/* Action Pillars cards */}
-                <div className="space-y-4">
+                <motion.div variants={fadeUpVariant} className="space-y-4">
                   <h3 className="text-xs font-bold text-txt-primary uppercase tracking-wider">
                     {displayPillars.length} Key Action Pillars
                   </h3>
-                  <div 
+                  <motion.div
+                    variants={staggerContainer}
                     className="grid grid-cols-1 gap-5"
                     style={{
                       gridTemplateColumns: displayPillars.length > 1 ? `repeat(auto-fit, minmax(200px, 1fr))` : '1fr'
                     }}
                   >
                     {displayPillars.map((pillar, idx) => (
-                      <div key={idx} className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-2">
-                        <span className="block font-mono text-[10px] text-focus font-bold">PILLAR 0{idx + 1}</span>
-                        <p className="text-xs font-semibold text-txt-primary leading-relaxed">{pillar}</p>
-                      </div>
+                      <motion.div key={idx} variants={fadeUpVariant}>
+                        <Card className="p-6 space-y-2">
+                          <span className="block font-mono text-[10px] text-focus font-bold">PILLAR 0{idx + 1}</span>
+                          <p className="text-xs font-semibold text-txt-primary leading-relaxed">{pillar}</p>
+                        </Card>
+                      </motion.div>
                     ))}
-                  </div>
-                </div>
+                  </motion.div>
+                </motion.div>
 
-              </div>
+              </motion.div>
 
               {/* Right panel: Activity logs list and AI coach tips */}
-              <div className="lg:col-span-4 space-y-8">
-                
-                {/* AI Advisor Panel */}
-                <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-4 relative overflow-hidden flex flex-col">
-                  <div className="absolute top-0 right-0 w-16 h-16 bg-focus/5 rounded-full blur-xl pointer-events-none" />
-                  
-                  <div className="flex items-center justify-between border-b border-border-line/45 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <HelpCircle className="w-4 h-4 text-focus" />
-                      <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">AI Coach Engine</span>
+              <motion.div
+                variants={staggerContainer}
+                initial="hidden"
+                animate="visible"
+                className="lg:col-span-4 space-y-8"
+              >
+
+                {/* Donut Chart Log Outcome Breakdown */}
+                <motion.div variants={fadeUpVariant}>
+                  <Card className="p-6 relative overflow-hidden space-y-4">
+                    <div className="flex items-center gap-2 border-b border-border-line/45 pb-2.5">
+                      <Activity className="w-4 h-4 text-focus" />
+                      <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Log Breakdown</span>
                     </div>
-                    <span className="text-[8px] bg-focus/15 text-focus px-2 py-0.5 rounded font-mono font-bold uppercase">Gemini 2.5</span>
-                  </div>
+                    <DonutChart
+                      focusCount={focusCount}
+                      distractionCount={distractionCount}
+                      missedCount={missedCount}
+                    />
+                  </Card>
+                </motion.div>
 
-                  {/* Range selector segmented controls */}
-                  <div className="flex bg-bg-base border border-border-line rounded-lg p-0.5 gap-0.5">
-                    {["Day", "Week", "Month", "Year"].map((r) => (
-                      <button
-                        key={r}
-                        disabled={analyzing}
-                        onClick={() => {
-                          setRange(r);
-                          setAiSummary(null);
-                        }}
-                        className={`flex-1 py-1 text-[9px] font-bold rounded transition-all cursor-pointer ${
-                          range === r
-                            ? "bg-txt-primary text-bg-base shadow-sm animate-none"
-                            : "text-txt-secondary hover:text-txt-primary hover:bg-border-line/45"
-                        }`}
-                      >
-                        {r}
-                      </button>
-                    ))}
-                  </div>
+                {/* AI Advisor Panel */}
+                <motion.div variants={fadeUpVariant}>
+                  <Card className="p-6 relative overflow-hidden flex flex-col space-y-4">
+                    <div className="absolute top-0 right-0 w-16 h-16 bg-txt-primary/5 rounded-full blur-xl pointer-events-none" />
 
-                  {/* Text area response */}
-                  <div className="min-h-[80px] flex items-center justify-center py-2">
-                    {analyzing ? (
-                      <div className="flex flex-col items-center gap-2">
-                        <div className="w-4 h-4 border border-focus border-t-transparent rounded-full animate-spin" />
-                        <span className="text-[9px] font-bold text-txt-secondary uppercase tracking-wider">Analyzing logs...</span>
+                    <div className="flex items-center justify-between border-b border-border-line/45 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <HelpCircle className="w-4 h-4 text-txt-secondary" />
+                        <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">AI Coach Engine</span>
                       </div>
-                    ) : aiSummary ? (
-                      <p className="text-[11px] text-txt-secondary leading-relaxed w-full italic">
-                        "{aiSummary}"
-                      </p>
-                    ) : (
-                      <div className="text-center p-2 text-[10px] text-txt-secondary leading-relaxed">
-                        Select a timeframe and click "Analyze" to generate a personalized focus pattern report.
-                      </div>
-                    )}
-                  </div>
+                      <span className="text-[8px] bg-txt-primary/5 text-txt-secondary px-2 py-0.5 rounded font-mono font-bold uppercase">Gemini 2.5</span>
+                    </div>
 
-                  {/* Analyze action button */}
-                  <button
-                    onClick={handleAnalyzeClick}
-                    disabled={analyzing || !goal}
-                    className="w-full py-2 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 border-none"
-                  >
-                    <span>Analyze Timeframe</span>
-                  </button>
-                </div>
+                    {/* Range selector segmented controls */}
+                    <div className="flex bg-bg-base border border-border-line rounded-lg p-0.5 gap-0.5">
+                      {["Day", "Week", "Month", "Year"].map((r) => (
+                        <button
+                          key={r}
+                          disabled={analyzing}
+                          onClick={() => {
+                            setRange(r);
+                            setAiSummary(null);
+                          }}
+                          className={`flex-1 py-1 text-[9px] font-bold rounded transition-all cursor-pointer ${range === r
+                              ? "bg-txt-primary text-bg-base shadow-sm animate-none"
+                              : "text-txt-secondary hover:text-txt-primary hover:bg-border-line/45"
+                            }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Text area response */}
+                    <div className="min-h-[80px] flex items-center justify-center py-2">
+                      {analyzing ? (
+                        <div className="flex flex-col items-center gap-2">
+                          <div className="w-4 h-4 border border-txt-secondary border-t-transparent rounded-full animate-spin" />
+                          <span className="text-[9px] font-bold text-txt-secondary uppercase tracking-wider">Analyzing logs...</span>
+                        </div>
+                      ) : aiSummary ? (
+                        <p className="text-[11px] text-txt-secondary leading-relaxed w-full italic">
+                          "{aiSummary}"
+                        </p>
+                      ) : (
+                        <div className="text-center p-2 text-[10px] text-txt-secondary leading-relaxed">
+                          Select a timeframe and click "Analyze" to generate a personalized focus pattern report.
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Analyze action button */}
+                    <Button
+                      onClick={handleAnalyzeClick}
+                      disabled={analyzing || !goal}
+                      className="w-full text-xs font-semibold"
+                    >
+                      <span>Analyze Timeframe</span>
+                    </Button>
+                  </Card>
+                </motion.div>
 
                 {/* Recent Log activity feed */}
-                <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-4">
-                  <span className="block text-xs font-bold text-txt-primary uppercase tracking-wider">Recent Log Entries</span>
-                  <div className="space-y-3 max-h-[250px] overflow-y-auto pr-1">
-                    {logs
-                      .filter((l) => l.status !== "empty")
-                      .slice(-5)
-                      .reverse()
-                      .map((log, i) => {
-                        let dotClass = "bg-focus";
-                        let badgeLabel = "Focus";
-                        let badgeText = "text-focus";
+                <motion.div variants={fadeUpVariant}>
+                  <Card className="p-6 space-y-4">
+                    <span className="block text-xs font-bold text-txt-primary uppercase tracking-wider">Recent Log Entries</span>
+                    <div className="space-y-3 max-h-[250px] overflow-y-auto pr-1">
+                      {logs
+                        .filter((l) => l.status !== "empty")
+                        .slice(-5)
+                        .reverse()
+                        .map((log, i) => {
+                          let dotClass = "bg-focus";
+                          let badgeLabel = "Focus";
+                          let badgeText = "text-focus";
 
-                        if (log.status === "distraction") {
-                          dotClass = "bg-distraction";
-                          badgeLabel = "Distraction";
-                          badgeText = "text-distraction";
-                        } else if (log.status === "missed") {
-                          dotClass = "bg-missed";
-                          badgeLabel = "Missed";
-                          badgeText = "text-missed";
-                        }
+                          if (log.status === "distraction") {
+                            dotClass = "bg-distraction";
+                            badgeLabel = "Distraction";
+                            badgeText = "text-distraction";
+                          } else if (log.status === "missed") {
+                            dotClass = "bg-missed";
+                            badgeLabel = "Missed";
+                            badgeText = "text-missed";
+                          }
 
-                        return (
-                          <div key={i} className="flex items-start gap-3 border-b border-border-line/40 pb-2.5 last:border-b-0 last:pb-0">
-                            <span className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${dotClass}`} />
-                            <div className="text-[10px] overflow-hidden">
-                              <div className="flex items-center gap-2 font-medium">
-                                <span className="text-txt-primary font-mono">{log.dateStr}</span>
-                                <span className={`font-semibold uppercase tracking-wider text-[8px] ${badgeText}`}>{badgeLabel}</span>
+                          return (
+                            <div key={i} className="flex items-start gap-3 border-b border-border-line/40 pb-2.5 last:border-b-0 last:pb-0">
+                              <span className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${dotClass}`} />
+                              <div className="text-[10px] overflow-hidden">
+                                <div className="flex items-center gap-2 font-medium">
+                                  <span className="text-txt-primary font-mono">{log.dateStr}</span>
+                                  <span className={`font-semibold uppercase tracking-wider text-[8px] ${badgeText}`}>{badgeLabel}</span>
+                                </div>
+                                <p className="text-txt-secondary truncate mt-0.5">"{log.actionText}"</p>
                               </div>
-                              <p className="text-txt-secondary truncate mt-0.5">"{log.actionText}"</p>
                             </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                </div>
+                          );
+                        })}
+                    </div>
+                  </Card>
+                </motion.div>
 
-              </div>
+              </motion.div>
             </section>
           </>
         )}

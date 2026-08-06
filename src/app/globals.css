@@ -1,49 +1,103 @@
 @import "tailwindcss";
 
 :root {
-  --background: 240 20% 98%;
-  --foreground: 240 10% 4%;
-  --card: 0 0% 100%;
-  --border: 240 6% 90%;
-  --text-primary: 240 10% 4%;
-  --text-secondary: 240 5% 45%;
+  --background: #FFFFFF;
+  --foreground: #111111;
+  --card: #FAFAFA;
+  --border: #F3F4F6;
+  --text-primary: #111111;
+  --text-secondary: #71717A;
+  
+  /* Semantic status colors (unchanged) */
   --accent-focus: 142 60% 45%;
   --accent-distraction: 36 100% 40%;
   --accent-missed: 0 80% 55%;
+
+  /* Monochrome system */
+  --primary: #111111;
+  --primary-foreground: #FFFFFF;
+  --muted: #F3F4F6;
+  --muted-foreground: #71717A;
+  --accent: #F3F4F6;
+  --accent-foreground: #111111;
+  --ring: #111111;
+  
+  --radius: 8px;
+  --radius-card: 16px;
+  
+  /* Shadows */
+  --shadow-subtle: 0 2px 8px -1px rgba(0, 0, 0, 0.04), 0 1px 3px -1px rgba(0, 0, 0, 0.02);
+  --shadow-card: 0 4px 16px -2px rgba(0, 0, 0, 0.06), 0 2px 6px -2px rgba(0, 0, 0, 0.02);
+  --shadow-card-hero: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 4px 12px -5px rgba(0, 0, 0, 0.04);
 }
 
 .dark {
-  --background: 240 10% 4%;
-  --foreground: 0 0% 98%;
-  --card: 240 10% 8%;
-  --border: 240 5% 15%;
-  --text-primary: 0 0% 98%;
-  --text-secondary: 240 5% 65%;
+  --background: #0A0A0A;
+  --foreground: #EDEDED;
+  --card: #141414;
+  --border: rgba(255, 255, 255, 0.08);
+  --text-primary: #EDEDED;
+  --text-secondary: #A1A1AA;
+  
+  /* Semantic status colors (unchanged) */
   --accent-focus: 142 70% 50%;
   --accent-distraction: 36 100% 50%;
   --accent-missed: 0 84% 60%;
+
+  /* Monochrome system */
+  --primary: #EDEDED;
+  --primary-foreground: #0A0A0A;
+  --muted: #1A1A1A;
+  --muted-foreground: #A1A1AA;
+  --accent: #1A1A1A;
+  --accent-foreground: #EDEDED;
+  --ring: #EDEDED;
+  
+  --shadow-subtle: 0 4px 16px -2px rgba(0, 0, 0, 0.25), 0 2px 6px -2px rgba(0, 0, 0, 0.15);
+  --shadow-card: 0 8px 24px -4px rgba(0, 0, 0, 0.28), 0 4px 12px -4px rgba(0, 0, 0, 0.16);
+  --shadow-card-hero: 0 16px 36px -8px rgba(0, 0, 0, 0.45), 0 8px 20px -8px rgba(0, 0, 0, 0.3);
 }
 
 @theme {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-heading: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-heading: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-bg-base: hsl(var(--background));
-  --color-fg-base: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-border-line: hsl(var(--border));
-  --color-txt-primary: hsl(var(--text-primary));
-  --color-txt-secondary: hsl(var(--text-secondary));
+  --color-bg-base: var(--background);
+  --color-fg-base: var(--foreground);
+  --color-card: var(--card);
+  --color-border-line: var(--border);
+  --color-txt-primary: var(--text-primary);
+  --color-txt-secondary: var(--text-secondary);
+  
   --color-focus: hsl(var(--accent-focus));
   --color-distraction: hsl(var(--accent-distraction));
   --color-missed: hsl(var(--accent-missed));
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-ring: var(--ring);
+
+  --shadow-subtle: var(--shadow-subtle);
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hero: var(--shadow-card-hero);
+
+  --radius-md: var(--radius);
+  --radius-card: var(--radius-card);
 }
 
 body {
   background-color: var(--color-bg-base);
   color: var(--color-fg-base);
   font-family: var(--font-sans);
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
 }
 
 /* Premium Styling Utilities */
