@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
 import { motion, AnimatePresence } from "framer-motion";
-import { Flame, Activity, Calendar, Clock, Plus, LogOut, CheckCircle2, ChevronRight, X, HelpCircle, AlertTriangle } from "lucide-react";
+import { Flame, Activity, Calendar, Clock, Plus, LogOut, CheckCircle2, ChevronRight, X, HelpCircle, AlertTriangle, Share2 } from "lucide-react";
 import canvasConfetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
@@ -14,6 +14,11 @@ import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { fadeUpVariant, staggerContainer, stepTransitionVariant } from "@/lib/motion";
 import { DonutChart } from "@/components/ui/donut-chart";
+import BadgeShowcase from "@/components/BadgeShowcase";
+import SocialHeatmapModal from "@/components/SocialHeatmapModal";
+import ReferralCard from "@/components/ReferralCard";
+import PartnerSummaryCard from "@/components/PartnerSummaryCard";
+import { calculateUserBadges } from "@/lib/badges";
 
 interface DayLog {
   dateStr: string;
@@ -57,6 +62,7 @@ export default function Dashboard() {
   const [showLogModal, setShowLogModal] = useState(false);
   const [showAbandonModal, setShowAbandonModal] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [completingGoal, setCompletingGoal] = useState(false);
 
   // Log form states
@@ -295,11 +301,21 @@ export default function Dashboard() {
       if (saveError) throw saveError;
 
       if (logStatus === "focus") {
-        canvasConfetti({
-          particleCount: 80,
-          spread: 60,
-          origin: { y: 0.8 },
-        });
+        const newStreak = (profile?.current_streak || 0) + 1;
+        if (newStreak === 7 || newStreak === 30 || newStreak === 90) {
+          canvasConfetti({
+            particleCount: 150,
+            spread: 90,
+            origin: { y: 0.5 },
+          });
+          toast.success(`🏆 Milestone Unlocked: ${newStreak}-Day Focus Badge!`);
+        } else {
+          canvasConfetti({
+            particleCount: 80,
+            spread: 60,
+            origin: { y: 0.8 },
+          });
+        }
       }
 
       setShowLogModal(false);
@@ -981,23 +997,34 @@ export default function Dashboard() {
 
                 {/* Heatmap Section */}
                 <motion.div variants={fadeUpVariant}>
-                  <Card className="p-7 space-y-4">
+                  <Card className="p-4 sm:p-7 space-y-4 overflow-hidden">
                     <div className="flex justify-between items-center">
                       <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">
                         {showAnnualView ? "Annual Path Heatmap" : `${goal.duration_days}-Day Path Heatmap`}
                       </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setShowAnnualView(!showAnnualView)}
-                        className="text-[10px] h-7 py-1 px-2.5 font-mono"
-                      >
-                        {showAnnualView ? `View ${goal.duration_days}-day path` : "View full year"}
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowShareModal(true)}
+                          className="text-[10px] h-7 py-1 px-2.5 font-mono flex items-center gap-1 cursor-pointer"
+                        >
+                          <Share2 className="w-3 h-3 text-txt-primary" />
+                          <span>Share Card</span>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowAnnualView(!showAnnualView)}
+                          className="text-[10px] h-7 py-1 px-2.5 font-mono cursor-pointer"
+                        >
+                          {showAnnualView ? `View ${goal.duration_days}-day path` : "View full year"}
+                        </Button>
+                      </div>
                     </div>
 
                     {/* Heatmap grid */}
-                    <div className="grid grid-cols-7 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
+                    <div className="grid grid-cols-7 gap-1.5 max-h-[320px] overflow-y-auto overflow-x-hidden pr-1">
                       {heatmapTiles.map((log, i) => {
                         if (log.status === "blank") {
                           return (
@@ -1030,29 +1057,34 @@ export default function Dashboard() {
                     </div>
 
                     {/* Heatmap legend */}
-                    <div className="flex justify-end items-center gap-4 text-[10px] text-txt-secondary pt-2 border-t border-border-line/40">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap justify-start sm:justify-end items-center gap-2 sm:gap-4 text-[10px] text-txt-secondary pt-2 border-t border-border-line/40 overflow-hidden">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="w-2.5 h-2.5 rounded bg-focus inline-block" />
-                        <span>Focus</span>
+                        <span className="whitespace-nowrap">Focus</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="w-2.5 h-2.5 rounded bg-distraction inline-block" />
-                        <span>Distraction</span>
+                        <span className="whitespace-nowrap">Distraction</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="w-2.5 h-2.5 rounded bg-missed inline-block" />
-                        <span>Missed</span>
+                        <span className="whitespace-nowrap">Missed</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="w-2.5 h-2.5 rounded bg-bg-base border border-border-line/40 inline-block" />
-                        <span>Empty</span>
+                        <span className="whitespace-nowrap">Empty</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span className="w-2.5 h-2.5 rounded border border-dashed border-txt-secondary/35 bg-transparent inline-block" />
-                        <span>Not Reached</span>
+                        <span className="whitespace-nowrap">Not Reached</span>
                       </div>
                     </div>
                   </Card>
+                </motion.div>
+
+                {/* Milestone Achievement Badges Section */}
+                <motion.div variants={fadeUpVariant}>
+                  <BadgeShowcase badges={calculateUserBadges(logs, profile?.current_streak || 0, focusCount)} />
                 </motion.div>
 
                 {/* Action Pillars cards */}
@@ -1101,6 +1133,16 @@ export default function Dashboard() {
                       missedCount={missedCount}
                     />
                   </Card>
+                </motion.div>
+
+                {/* Accountability Partner Summary Card */}
+                <motion.div variants={fadeUpVariant}>
+                  <PartnerSummaryCard />
+                </motion.div>
+
+                {/* Viral Referral Program Card */}
+                <motion.div variants={fadeUpVariant}>
+                  <ReferralCard inviteCode={profile?.invite_code} />
                 </motion.div>
 
                 {/* AI Advisor Panel */}
@@ -1402,6 +1444,18 @@ export default function Dashboard() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Social Heatmap Exporter Modal */}
+      {goal && (
+        <SocialHeatmapModal
+          isOpen={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          goalTitle={goal.title}
+          currentStreak={profile?.current_streak || 0}
+          focusCount={focusCount}
+          totalDays={goal.duration_days}
+        />
+      )}
     </div>
   );
 }

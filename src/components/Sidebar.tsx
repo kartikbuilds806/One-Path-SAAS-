@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "@/context/ThemeContext";
 import { useAuth } from "@/context/AuthContext";
+import { OnePathLogo } from "@/components/ui/OnePathLogo";
 import { LayoutDashboard, Users, History, Settings, Sun, Moon, LogOut, Compass, Sparkles, ChevronRight } from "lucide-react";
 import { getDaysRemaining } from "@/utils/date";
 
@@ -21,14 +22,13 @@ export default function Sidebar() {
   ];
 
   return (
-    <aside className="w-64 border-r border-border-line bg-card flex flex-col h-screen sticky top-0 shrink-0">
+    <aside className="hidden md:flex w-64 border-r border-border-line bg-card flex-col h-screen sticky top-0 shrink-0">
       {/* Brand Header */}
       <div className="h-16 flex items-center px-6 border-b border-border-line justify-between">
-        <Link href="/" className="flex items-center gap-2 font-heading font-extrabold text-sm text-txt-primary tracking-tight">
-          <span>ONE PATH</span>
-          <span className="text-focus">/</span>
+        <Link href="/">
+          <OnePathLogo size={24} textSize="text-sm" />
         </Link>
-        <span className="text-[9px] font-semibold bg-focus/10 text-focus px-2 py-0.5 rounded-full uppercase tracking-wider">Console</span>
+        <span className="text-[9px] font-semibold bg-bg-base border border-border-line text-txt-secondary px-2 py-0.5 rounded-full uppercase tracking-wider font-mono">Console</span>
       </div>
 
       {/* Profile Info */}

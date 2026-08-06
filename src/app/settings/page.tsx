@@ -2,13 +2,15 @@
 
 import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
-import { User, Globe, CreditCard, Bell, BellOff, Check, RefreshCw } from "lucide-react";
+import { User, Globe, CreditCard, Bell, BellOff, Check, RefreshCw, Sun, Moon, LogOut } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
 import { supabase } from "@/lib/supabase";
 
 export default function SettingsPage() {
-  const { user, profile, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile, signOut } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [timezone, setTimezone] = useState("UTC");
@@ -235,6 +237,42 @@ export default function SettingsPage() {
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   {isPro ? "Plan Active" : "Upgrade to Focus Pro ($9/mo)"}
+                </button>
+              </div>
+            </div>
+
+            {/* Appearance & Session Controls Card */}
+            <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-4">
+              <span className="text-xs font-bold text-txt-primary uppercase tracking-wider block border-b border-border-line/60 pb-2">
+                Appearance & Session
+              </span>
+
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="w-full py-2.5 px-4 bg-bg-base border border-border-line rounded-lg text-txt-primary hover:bg-border-line transition-all flex items-center justify-between text-xs font-semibold cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    {theme === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+                    <span>Theme Appearance</span>
+                  </span>
+                  <span className="font-mono text-[10px] uppercase text-txt-secondary">{theme} mode</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await signOut();
+                    window.location.href = "/";
+                  }}
+                  className="w-full py-2.5 px-4 bg-bg-base border border-border-line rounded-lg text-missed hover:bg-missed/10 transition-all flex items-center justify-between text-xs font-semibold cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <LogOut className="w-4 h-4" />
+                    <span>Log Out Session</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-txt-secondary">Sign Out</span>
                 </button>
               </div>
             </div>

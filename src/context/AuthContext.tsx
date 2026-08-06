@@ -13,6 +13,7 @@ interface Profile {
   subscription_tier: "free" | "pro" | "team";
   subscription_status: string;
   notifications_enabled: boolean;
+  current_streak?: number;
   created_at: string;
   updated_at: string;
   invite_code: string | null;

@@ -57,10 +57,13 @@ export default function Accountability() {
   const [partnerGoal, setPartnerGoal] = useState<PartnerGoal | null>(null);
   const [partnerStreak, setPartnerStreak] = useState(0);
   const [partnerConsistency, setPartnerConsistency] = useState(0);
+  const [partnerLoggedToday, setPartnerLoggedToday] = useState(false);
 
   // Chat board states
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [newMessage, setNewMessage] = useState("");
+  const [sendingMsg, setSendingMsg] = useState(false);
   const channelRef = useRef<any>(null);
 
   const fetchConnections = async () => {
@@ -185,6 +188,8 @@ export default function Accountability() {
         
         const todayLog = sortedLogs.find(l => l.date === todayStr);
         const yesterdayLog = sortedLogs.find(l => l.date === yesterdayStr);
+
+        setPartnerLoggedToday(todayLog?.status === "focus");
 
         let streak = 0;
         let startIndex = -1;

@@ -15,10 +15,23 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  
+  const [refCode, setRefCode] = useState<string | null>(null);
+
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Capture ?ref=INVITE_CODE query parameter
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const ref = params.get("ref");
+      if (ref) {
+        setRefCode(ref);
+        setIsSignUp(true);
+      }
+    }
+  }, []);
 
   // If user is already authenticated, redirect to console dashboard
   useEffect(() => {
