@@ -77,6 +77,12 @@ export default function AuthPage() {
           throw error;
         }
         console.log("AuthPage: signUp succeeded. data:", data);
+
+        if (data.session) {
+          console.log("AuthPage: Session created upon sign up, redirecting to /dashboard");
+          window.location.href = "/dashboard";
+          return;
+        }
         
         // Show check email success alert
         setSuccessMsg("Registration successful! Please check your email for a confirmation link.");
@@ -111,8 +117,22 @@ export default function AuthPage() {
         window.location.href = "/dashboard";
       }
     } catch (err: any) {
-      console.error("AuthPage: Authentication catch block error. Full error object:", JSON.stringify(err, null, 2));
-      setAuthError(err.message || "An authentication error occurred.");
+      console.error("AuthPage: Authentication catch block error:", err);
+      let msg = "An authentication error occurred. Please try again.";
+
+      if (typeof err === "string" && err.trim() !== "{}" && err.trim() !== "") {
+        msg = err;
+      } else if (err && typeof err === "object") {
+        if (typeof err.message === "string" && err.message.trim() !== "{}" && err.message.trim() !== "") {
+          msg = err.message;
+        } else if (typeof err.error_description === "string" && err.error_description.trim() !== "{}" && err.error_description.trim() !== "") {
+          msg = err.error_description;
+        } else if (typeof err.msg === "string" && err.msg.trim() !== "{}" && err.msg.trim() !== "") {
+          msg = err.msg;
+        }
+      }
+
+      setAuthError(msg);
     } finally {
       setAuthLoading(false);
       console.log("AuthPage: Form submission execution completed.");
