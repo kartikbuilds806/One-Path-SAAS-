@@ -67,7 +67,7 @@ Recent log entries (date: status - activity description):
 ${stats.recentActivities.length > 0 ? stats.recentActivities.join("\n") : "No logs recorded during this period."}`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction,
@@ -101,3 +101,4 @@ ${stats.recentActivities.length > 0 ? stats.recentActivities.join("\n") : "No lo
     throw new CoachError("UNKNOWN", error.message || "Failed to generate AI Coach summary.");
   }
 }
+

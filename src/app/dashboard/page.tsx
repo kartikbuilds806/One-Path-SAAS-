@@ -8,7 +8,7 @@ import canvasConfetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
-import { calculateTargetDate, getZonedDateString, addDaysToDateString } from "@/utils/date";
+import { calculateTargetDate, getZonedDateString, addDaysToDateString, getDaysRemaining } from "@/utils/date";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -19,6 +19,8 @@ import SocialHeatmapModal from "@/components/SocialHeatmapModal";
 import ReferralCard from "@/components/ReferralCard";
 import PartnerSummaryCard from "@/components/PartnerSummaryCard";
 import { calculateUserBadges } from "@/lib/badges";
+import { cacheActiveGoal, getCachedActiveGoal, cacheLogsList, getCachedLogsList, enqueueSyncAction } from "@/lib/offline/db";
+import { initOfflineSync, processSyncQueue } from "@/lib/offline/sync";
 
 interface DayLog {
   dateStr: string;
@@ -114,6 +116,7 @@ export default function Dashboard() {
       if (error) throw error;
       setGoal(data as any);
       if (data) {
+        await cacheActiveGoal(data);
         await fetchLogs((data as any).id);
       }
     } catch (err: any) {
@@ -166,12 +169,31 @@ export default function Dashboard() {
         }
       }
       setLogs(initialLogs);
+      await cacheLogsList(initialLogs);
     } catch (err: any) {
       console.error("Error fetching logs:", err.message);
     }
   };
 
   useEffect(() => {
+    // 1. Initial cold-start cache load (<10ms UI render)
+    const loadCache = async () => {
+      const cachedGoal = await getCachedActiveGoal();
+      if (cachedGoal) {
+        setGoal(cachedGoal);
+        const cachedLogs = await getCachedLogsList();
+        if (cachedLogs && cachedLogs.length > 0) {
+          setLogs(cachedLogs);
+        }
+        setLoadingGoal(false);
+      }
+    };
+    loadCache();
+
+    // 2. Register background offline sync listener
+    const cleanupSync = initOfflineSync(supabase);
+
+    // 3. Fetch fresh data from Supabase in background
     if (!authLoading) {
       if (user) {
         fetchActiveGoal();
@@ -179,6 +201,10 @@ export default function Dashboard() {
         setLoadingGoal(false);
       }
     }
+
+    return () => {
+      cleanupSync();
+    };
   }, [user, authLoading]);
 
   // Compute metrics
@@ -186,56 +212,61 @@ export default function Dashboard() {
   const focusDays = logs.filter((l) => l.status === "focus").length;
   const consistency = totalLogged > 0 ? Math.round((focusDays / totalLogged) * 100) : 0;
 
-  // Calculate current streak of consecutive focus days
+  // Calculate current streak of consecutive focus or distraction check-in days
+  // Streak resets to 0 ONLY AFTER 2 consecutive missed days
   const calculateStreak = (logsArray: DayLog[]) => {
     let currentStreak = 0;
-    const todayStr = new Date().toISOString().split("T")[0];
-    const yesterdayStr = new Date(Date.now() - 86400000).toISOString().split("T")[0];
+    const userTimezone = profile?.timezone || "UTC";
+    const todayStr = getZonedDateString(new Date(), userTimezone);
 
-    const nonEmptyLogs = logsArray.filter(l => l.status !== "empty");
-    const sortedLogs = [...nonEmptyLogs].sort((a, b) => b.dateStr.localeCompare(a.dateStr));
+    const checkinLogs = logsArray.filter((l) => l.status === "focus" || l.status === "distraction");
+    const sortedLogs = [...logsArray].sort((a, b) => b.dateStr.localeCompare(a.dateStr));
 
-    if (sortedLogs.length === 0) return 0;
+    if (checkinLogs.length === 0) return 0;
 
-    const todayLog = sortedLogs.find(l => l.dateStr === todayStr);
-    const yesterdayLog = sortedLogs.find(l => l.dateStr === yesterdayStr);
+    // Check consecutive missed days ending at today/yesterday
+    let consecutiveMissed = 0;
+    let checkDate = new Date();
+    const todayLogEntry = sortedLogs.find((l) => l.dateStr === todayStr && l.status !== "empty");
 
-    let startDateIndex = -1;
-
-    if (todayLog) {
-      if (todayLog.status !== "focus") {
-        return 0; // Today breaks the streak
-      }
-      startDateIndex = sortedLogs.indexOf(todayLog);
-    } else if (yesterdayLog) {
-      if (yesterdayLog.status !== "focus") {
-        return 0; // Yesterday broke the streak
-      }
-      startDateIndex = sortedLogs.indexOf(yesterdayLog);
-    } else {
-      return 0; // No logs today or yesterday
+    // If today has not been logged yet, today is still ongoing, so start checking from yesterday
+    if (!todayLogEntry) {
+      checkDate.setDate(checkDate.getDate() - 1);
     }
 
-    if (startDateIndex === -1) return 0;
-
-    let expectedDate = new Date(sortedLogs[startDateIndex].dateStr);
-
-    for (let i = startDateIndex; i < sortedLogs.length; i++) {
-      const log = sortedLogs[i];
-      const logDate = new Date(log.dateStr);
-
-      const diffTime = Math.abs(expectedDate.getTime() - logDate.getTime());
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-      if (diffDays > 1 && i > startDateIndex) {
-        break; // Gap in log dates breaks streak
+    for (let i = 0; i < 2; i++) {
+      const dateStr = getZonedDateString(checkDate, userTimezone);
+      const logForDate = sortedLogs.find((l) => l.dateStr === dateStr);
+      if (!logForDate || logForDate.status === "missed" || logForDate.status === "empty") {
+        consecutiveMissed++;
+      } else {
+        break; // A focus/distraction log breaks consecutive missed count
       }
+      checkDate.setDate(checkDate.getDate() - 1);
+    }
 
-      if (log.status === "focus") {
+    if (consecutiveMissed >= 2) {
+      return 0; // 2 consecutive missed days -> streak reset to 0
+    }
+
+    // Calculate streak count starting from the most recent check-in (focus or distraction)
+    const sortedCheckins = [...checkinLogs].sort((a, b) => b.dateStr.localeCompare(a.dateStr));
+    let expectedDate: Date | null = null;
+
+    for (const log of sortedCheckins) {
+      const logDate = new Date(log.dateStr + "T00:00:00");
+      if (!expectedDate) {
         currentStreak++;
         expectedDate = logDate;
       } else {
-        break; // Missed/Distraction breaks streak
+        const diffTime = expectedDate.getTime() - logDate.getTime();
+        const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+        if (diffDays <= 2) {
+          currentStreak++;
+          expectedDate = logDate;
+        } else {
+          break; // 2 or more missed days in chain breaks streak
+        }
       }
     }
 
@@ -251,31 +282,116 @@ export default function Dashboard() {
       : goal.pillars
     : [];
 
-  const daysActive = goal ? Math.max(1, Math.ceil((Date.now() - new Date(goal.created_at).getTime()) / (1000 * 60 * 60 * 24))) : 0;
-  const daysRemaining = goal ? Math.max(0, Math.ceil((new Date(goal.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+  const userTimezone = profile?.timezone || "UTC";
+  const todayStr = getZonedDateString(new Date(), userTimezone);
+  const targetDateStr = goal ? getZonedDateString(new Date(goal.target_date), userTimezone) : "";
 
-  // Handle today's log submission (INSERT if empty, UPDATE if already exists for date = CURRENT_DATE)
+  const calculateDaysOverdue = () => {
+    if (!goal || goal.status !== "active") return 0;
+    try {
+      const todayParts = todayStr.split("-").map(Number);
+      const targetParts = targetDateStr.split("-").map(Number);
+      const todayMidnight = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
+      const targetMidnight = Date.UTC(targetParts[0], targetParts[1] - 1, targetParts[2]);
+      const diffMs = todayMidnight - targetMidnight;
+      const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+      return Math.max(0, diffDays);
+    } catch (e) {
+      return 0;
+    }
+  };
+
+  const daysActive = goal ? Math.max(1, Math.ceil((Date.now() - new Date(goal.created_at).getTime()) / (1000 * 60 * 60 * 24))) : 0;
+  const daysRemaining = goal ? getDaysRemaining(goal.target_date, userTimezone) : 0;
+  const overdueDays = calculateDaysOverdue();
+  const isOverdue = goal && goal.status === "active" && overdueDays > 0;
+
+  // Timezone-aware Grace Day evaluation
+  const now = new Date();
+  const yesterdayDate = new Date(now.getTime() - 86400000);
+  const yesterdayStr = getZonedDateString(yesterdayDate, userTimezone);
+
+  const todayLog = logs.find((l) => l.dateStr === todayStr);
+  const yesterdayLog = logs.find((l) => l.dateStr === yesterdayStr);
+
+  const isTodayCheckedIn = todayLog?.status === "focus" || todayLog?.status === "distraction";
+  const isYesterdayCheckedIn = yesterdayLog?.status === "focus" || yesterdayLog?.status === "distraction";
+
+  const isGraceDayActive = Boolean(
+    goal &&
+    goal.status === "active" &&
+    streak > 0 &&
+    !isYesterdayCheckedIn &&
+    !isTodayCheckedIn
+  );
+
+  // Handle today's log submission (Optimistic local-first update + background sync)
   const handleLogSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!logActionText || !goal || !user) return;
 
     const todayStr = new Date().toISOString().split("T")[0];
+    const newLogEntry: DayLog = {
+      dateStr: todayStr,
+      status: logStatus,
+      actionText: logActionText,
+    };
+
+    // 1. OPTIMISTIC LOCAL UI UPDATE (<10ms)
+    const updatedLogs = logs.map((l) =>
+      l.dateStr === todayStr ? newLogEntry : l
+    );
+    setLogs(updatedLogs);
+    await cacheLogsList(updatedLogs);
+
+    // 2. Immediate UI response & confetti
+    if (logStatus === "focus") {
+      const newStreak = (profile?.current_streak || 0) + 1;
+      if (newStreak === 7 || newStreak === 30 || newStreak === 90) {
+        canvasConfetti({
+          particleCount: 150,
+          spread: 90,
+          origin: { y: 0.5 },
+        });
+        toast.success(`🏆 Milestone Unlocked: ${newStreak}-Day Focus Badge!`);
+      } else {
+        canvasConfetti({
+          particleCount: 80,
+          spread: 60,
+          origin: { y: 0.8 },
+        });
+      }
+    }
+
+    setShowLogModal(false);
+    setLogActionText("");
+    toast.success("Progress logged successfully!");
+
+    // 3. BACKGROUND NETWORK PUSH & OFFLINE QUEUE
+    const logPayload = {
+      goal_id: goal.id,
+      user_id: user.id,
+      date: todayStr,
+      status: logStatus,
+      action_text: logActionText,
+    };
+
+    if (typeof window !== "undefined" && !navigator.onLine) {
+      await enqueueSyncAction("UPSERT_DAILY_LOG", logPayload);
+      toast.info("Saved locally (Offline). Will sync automatically when reconnected.");
+      return;
+    }
 
     try {
-      // Check if today's log already exists
-      const { data: existingLog, error: checkError } = await (supabase as any)
+      const { data: existingLog } = await (supabase as any)
         .from("daily_logs")
         .select("*")
         .eq("goal_id", goal.id)
         .eq("date", todayStr)
         .maybeSingle();
 
-      if (checkError) throw checkError;
-
       let saveError = null;
-
       if (existingLog) {
-        // UPDATE existing log
         const { error } = await (supabase as any)
           .from("daily_logs")
           .update({
@@ -285,46 +401,16 @@ export default function Dashboard() {
           .eq("id", existingLog.id);
         saveError = error;
       } else {
-        // INSERT new log
         const { error } = await (supabase as any)
           .from("daily_logs")
-          .insert({
-            goal_id: goal.id,
-            user_id: user.id,
-            date: todayStr,
-            status: logStatus,
-            action_text: logActionText,
-          });
+          .insert(logPayload);
         saveError = error;
       }
 
       if (saveError) throw saveError;
-
-      if (logStatus === "focus") {
-        const newStreak = (profile?.current_streak || 0) + 1;
-        if (newStreak === 7 || newStreak === 30 || newStreak === 90) {
-          canvasConfetti({
-            particleCount: 150,
-            spread: 90,
-            origin: { y: 0.5 },
-          });
-          toast.success(`🏆 Milestone Unlocked: ${newStreak}-Day Focus Badge!`);
-        } else {
-          canvasConfetti({
-            particleCount: 80,
-            spread: 60,
-            origin: { y: 0.8 },
-          });
-        }
-      }
-
-      setShowLogModal(false);
-      setLogActionText("");
-      toast.success("Progress logged successfully!");
-      await fetchLogs(goal.id);
     } catch (err: any) {
-      console.error("Error saving log:", err.message);
-      toast.error("Error saving log: " + err.message);
+      console.warn("Background sync failed. Queueing for retry:", err.message);
+      await enqueueSyncAction("UPSERT_DAILY_LOG", logPayload);
     }
   };
 
@@ -632,7 +718,7 @@ export default function Dashboard() {
           /* SETUP ACTIVE GOAL PATH WIZARD */
           <div className="max-w-xl mx-auto space-y-6 pt-6">
             <div className="text-center space-y-2">
-              <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Setup Terminal</span>
+              <span className="text-[10px] font-bold text-txt-secondary uppercase tracking-widest font-mono">Setup Terminal</span>
               <h1 className="font-heading text-2xl font-extrabold tracking-tight">Lock Your Goal Path</h1>
               <p className="text-xs text-txt-secondary">
                 You can only walk one path at a time. Define your active goal and 1–5 daily action pillars to commit.
@@ -698,7 +784,7 @@ export default function Dashboard() {
                             value={newDescription}
                             onChange={(e) => setNewDescription(e.target.value)}
                             rows={3}
-                            className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs transition-colors duration-200"
+                            className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs transition-colors duration-200"
                           />
                         </div>
                       </div>
@@ -902,22 +988,24 @@ export default function Dashboard() {
             {/* Console Header Bar */}
             <section className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-border-line/60 pb-6 gap-4">
               <div>
-                <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Active Path Terminal</span>
+                <span className="text-[10px] font-bold text-txt-secondary uppercase tracking-widest font-mono">Active Path Terminal</span>
                 <h1 className="font-heading text-2xl font-extrabold text-txt-primary tracking-tight mt-1">{goal.title}</h1>
-                <p className="text-xs text-txt-secondary mt-1">"{goal.description}"</p>
+                {goal.description && goal.description.trim().length > 0 && (
+                  <p className="text-xs text-txt-secondary mt-1 font-sans">"{goal.description.trim()}"</p>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => setShowLogModal(true)}
-                  className="px-4 py-2 bg-focus text-white font-semibold text-xs rounded-lg hover:bg-focus/90 transition-all shadow-sm shadow-focus/25 cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2 bg-txt-primary text-bg-base font-semibold text-xs rounded-lg hover:bg-txt-primary/95 transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Log Today</span>
                 </button>
                 <button
                   onClick={() => setShowCompleteModal(true)}
-                  className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white font-semibold text-xs rounded-lg transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2 border border-border-line hover:bg-border-line text-txt-primary font-semibold text-xs rounded-lg transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Mark Completed</span>
@@ -931,6 +1019,29 @@ export default function Dashboard() {
                 </button>
               </div>
             </section>
+
+            {/* Grace Day Warning Banner */}
+            {isGraceDayActive && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="bg-missed/10 border border-missed/25 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs text-missed gap-3"
+              >
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span className="font-sans leading-relaxed">
+                    <strong className="font-semibold">Grace day active:</strong> You missed yesterday. Log today's focus action to protect your <span className="font-mono font-bold">{streak}-day streak</span> before it resets to zero.
+                  </span>
+                </div>
+                <button
+                  onClick={() => setShowLogModal(true)}
+                  className="px-3.5 py-1.5 bg-missed text-white font-semibold text-[11px] rounded-lg hover:bg-missed/90 transition-all cursor-pointer shrink-0 border-none shadow-sm flex items-center justify-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Log Focus Today</span>
+                </button>
+              </motion.div>
+            )}
 
             {/* Dashboard grid stats */}
             <motion.section
@@ -976,10 +1087,22 @@ export default function Dashboard() {
                 <Card className="p-6 relative overflow-hidden">
                   <div className="flex justify-between items-center text-txt-secondary">
                     <Clock className="w-5 h-5" />
-                    <span className="text-[9px] font-bold bg-txt-primary/5 text-txt-secondary px-2 py-0.5 rounded-full font-mono">Countdown</span>
+                    {isOverdue ? (
+                      <span className="text-[9px] font-bold bg-missed/10 text-missed border border-missed/20 px-2 py-0.5 rounded-full font-mono uppercase tracking-wider">
+                        Overdue
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-bold bg-txt-primary/5 text-txt-secondary px-2 py-0.5 rounded-full font-mono">
+                        Countdown
+                      </span>
+                    )}
                   </div>
-                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider mt-4">Days Active / Remaining</span>
-                  <span className="block font-mono text-3xl font-extrabold text-txt-primary mt-1">{daysActive} / {daysRemaining} d</span>
+                  <span className="block text-[10px] font-bold text-txt-secondary uppercase tracking-wider mt-4">
+                    {isOverdue ? "Path Duration Overdue" : "Days Active / Remaining"}
+                  </span>
+                  <span className="block font-mono text-3xl font-extrabold text-txt-primary mt-1">
+                    {isOverdue ? `${overdueDays} day${overdueDays > 1 ? "s" : ""} overdue` : `${daysActive} / ${daysRemaining} d`}
+                  </span>
                 </Card>
               </motion.div>
             </motion.section>
@@ -1102,7 +1225,7 @@ export default function Dashboard() {
                     {displayPillars.map((pillar, idx) => (
                       <motion.div key={idx} variants={fadeUpVariant}>
                         <Card className="p-6 space-y-2">
-                          <span className="block font-mono text-[10px] text-focus font-bold">PILLAR 0{idx + 1}</span>
+                          <span className="block font-mono text-[10px] text-txt-secondary font-bold uppercase tracking-wider">PILLAR 0{idx + 1}</span>
                           <p className="text-xs font-semibold text-txt-primary leading-relaxed">{pillar}</p>
                         </Card>
                       </motion.div>
@@ -1124,7 +1247,7 @@ export default function Dashboard() {
                 <motion.div variants={fadeUpVariant}>
                   <Card className="p-6 relative overflow-hidden space-y-4">
                     <div className="flex items-center gap-2 border-b border-border-line/45 pb-2.5">
-                      <Activity className="w-4 h-4 text-focus" />
+                      <Activity className="w-4 h-4 text-txt-secondary" />
                       <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Log Breakdown</span>
                     </div>
                     <DonutChart
@@ -1278,53 +1401,56 @@ export default function Dashboard() {
                 </button>
               </div>
 
-              <form onSubmit={handleLogSubmit} className="space-y-4">
-                <div className="space-y-1.5 pt-1">
-                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">
-                    {isFlexible ? "Flexible" : "Legacy"} Action Pillars
-                  </label>
-                  <div className="bg-bg-base border border-border-line rounded-lg p-3 space-y-2">
-                    {displayPillars.map((pillar, idx) => (
-                      <div key={idx} className="flex items-start gap-2 text-xs">
-                        <span className="w-1.5 h-1.5 rounded-full bg-focus shrink-0 mt-1.5" />
-                        <span className="text-txt-primary font-medium">{pillar}</span>
-                      </div>
-                    ))}
+              <div className="space-y-4">
+                <form onSubmit={handleLogSubmit} className="space-y-4">
+                  <div className="space-y-1.5 pt-1">
+                    <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider block">
+                      {isFlexible ? "Flexible" : "Legacy"} Action Pillars
+                    </label>
+                    <div className="bg-bg-base border border-border-line rounded-lg p-3 space-y-2">
+                      {displayPillars.map((pillar, idx) => (
+                        <div key={idx} className="flex items-start gap-2 text-xs">
+                          <span className="w-1.5 h-1.5 rounded-full bg-txt-secondary shrink-0 mt-1.5" />
+                          <span className="text-txt-primary font-medium">{pillar}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">How was your day?</label>
-                  <select
-                    value={logStatus}
-                    onChange={(e) => setLogStatus(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-medium"
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">How was your day?</label>
+                    <select
+                      value={logStatus}
+                      onChange={(e) => setLogStatus(e.target.value as any)}
+                      className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs font-medium"
+                    >
+                      <option value="focus" className="bg-card text-txt-primary">Focus Day (Goal Advanced)</option>
+                      <option value="distraction" className="bg-card text-txt-primary">Distraction Day (Wasted Momentum)</option>
+                      <option value="missed" className="bg-card text-txt-primary">Missed Day (Skipped Completely)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">What action did you take?</label>
+                    <textarea
+                      value={logActionText}
+                      onChange={(e) => setLogActionText(e.target.value)}
+                      placeholder="Describe your actions towards your goal path today..."
+                      required
+                      rows={3}
+                      className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 bg-txt-primary hover:bg-txt-primary/95 text-bg-base font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm"
                   >
-                    <option value="focus">Focus Day (Goal Advanced)</option>
-                    <option value="distraction">Distraction Day (Wasted Momentum)</option>
-                    <option value="missed">Missed Day (Skipped Completely)</option>
-                  </select>
-                </div>
+                    Submit Daily Entry
+                  </button>
+                </form>
+              </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">What action did you take?</label>
-                  <textarea
-                    value={logActionText}
-                    onChange={(e) => setLogActionText(e.target.value)}
-                    placeholder="Describe your actions towards your goal path today..."
-                    required
-                    rows={3}
-                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 bg-focus hover:bg-focus/90 text-white font-semibold text-xs rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25"
-                >
-                  Submit Daily Entry
-                </button>
-              </form>
             </motion.div>
           </div>
         )}
@@ -1368,7 +1494,7 @@ export default function Dashboard() {
                     placeholder="Why are you abandoning this path? (Minimum reflection character length recommended)"
                     required
                     rows={2}
-                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
+                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs"
                   />
                 </div>
 
@@ -1380,7 +1506,7 @@ export default function Dashboard() {
                     placeholder="What did this project teach you?"
                     required
                     rows={2}
-                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs"
+                    className="w-full p-3 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs"
                   />
                 </div>
 
@@ -1435,7 +1561,7 @@ export default function Dashboard() {
                 <button
                   onClick={handleGoalCompleteSubmit}
                   disabled={completingGoal}
-                  className="flex-1 py-2 bg-focus hover:bg-focus/90 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer shadow-sm shadow-focus/25 disabled:opacity-50"
+                  className="flex-1 py-2 bg-txt-primary hover:bg-txt-primary/95 text-bg-base text-xs font-semibold rounded-lg transition-all cursor-pointer shadow-sm disabled:opacity-50"
                 >
                   {completingGoal ? "Completing..." : "Confirm & Complete"}
                 </button>

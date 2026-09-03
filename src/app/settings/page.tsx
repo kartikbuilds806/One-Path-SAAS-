@@ -82,9 +82,9 @@ export default function SettingsPage() {
         
         {/* Header */}
         <section className="border-b border-border-line/60 pb-6">
-          <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Console Settings</span>
+          <span className="text-[10px] font-bold text-txt-secondary uppercase tracking-widest font-mono">Console Settings</span>
           <h1 className="font-heading text-2xl font-extrabold text-txt-primary tracking-tight mt-1">Settings</h1>
-          <p className="text-xs text-txt-secondary mt-1">Manage your console parameters, IANA local timezone offset, and Stripe billing subscriptions.</p>
+          <p className="text-xs text-txt-secondary mt-1 font-sans">Manage your console parameters, IANA local timezone offset, and Stripe billing subscriptions.</p>
         </section>
 
         {/* Configuration cards split */}
@@ -94,51 +94,51 @@ export default function SettingsPage() {
           <div className="md:col-span-7 space-y-6">
             <form onSubmit={handleSaveSettings} className="bg-card border border-border-line rounded-xl p-6 shadow-premium space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-border-line/60">
-                <User className="w-4 h-4 text-focus" />
-                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Account Information</span>
+                <User className="w-4 h-4 text-txt-secondary" />
+                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider font-heading">Account Information</span>
               </div>
 
               <div className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Full Name</label>
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider font-mono">Full Name</label>
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     required
-                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
+                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs font-sans font-semibold"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider">Email Address</label>
+                  <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider font-mono">Email Address</label>
                   <input
                     type="email"
                     value={email}
                     readOnly
                     disabled
                     required
-                    className="w-full px-3 py-2 bg-bg-base/50 border border-border-line rounded-lg text-txt-secondary cursor-not-allowed text-xs font-semibold"
+                    className="w-full px-3 py-2 bg-bg-base/50 border border-border-line rounded-lg text-txt-secondary cursor-not-allowed text-xs font-sans font-semibold"
                   />
                 </div>
 
                 {/* Timezone Settings */}
                 <div className="space-y-1.5 pt-2">
                   <div className="flex justify-between items-center">
-                    <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider flex items-center gap-1.5">
+                    <label className="text-[10px] font-bold text-txt-secondary uppercase tracking-wider flex items-center gap-1.5 font-mono">
                       <Globe className="w-3.5 h-3.5 text-txt-secondary" />
                       IANA Target Timezone
                     </label>
-                    <span className="text-[8px] bg-focus/10 text-focus px-2 py-0.5 rounded-full font-mono font-bold">Auto Detected</span>
+                    <span className="text-[8px] bg-bg-base border border-border-line text-txt-secondary px-2 py-0.5 rounded-full font-mono font-bold">Auto Detected</span>
                   </div>
                   <input
                     type="text"
                     value={timezone}
                     onChange={(e) => setTimezone(e.target.value)}
                     required
-                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-mono font-semibold"
+                    className="w-full px-3 py-2 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs font-mono font-semibold"
                   />
-                  <p className="text-[9px] text-txt-secondary leading-relaxed mt-1">
+                  <p className="text-[9px] text-txt-secondary leading-relaxed mt-1 font-sans">
                     This timezone controls daily reminder crons. Checks run every 15-30 mins to identify if your local clock hits 9:00 PM.
                   </p>
                 </div>
@@ -148,11 +148,11 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-start gap-2.5">
                       {notificationsEnabled
-                        ? <Bell className="w-4 h-4 text-focus mt-0.5 shrink-0" />
+                        ? <Bell className="w-4 h-4 text-txt-primary mt-0.5 shrink-0" />
                         : <BellOff className="w-4 h-4 text-txt-secondary mt-0.5 shrink-0" />}
                       <div>
-                        <p className="text-[10px] font-bold text-txt-primary uppercase tracking-wider">Email Notifications</p>
-                        <p className="text-[9px] text-txt-secondary leading-relaxed mt-0.5">
+                        <p className="text-[10px] font-bold text-txt-primary uppercase tracking-wider font-mono">Email Notifications</p>
+                        <p className="text-[9px] text-txt-secondary leading-relaxed mt-0.5 font-sans">
                           Receive morning intention, midday check-in, and evening reflection emails.
                         </p>
                       </div>
@@ -163,12 +163,12 @@ export default function SettingsPage() {
                       role="switch"
                       aria-checked={notificationsEnabled}
                       onClick={() => setNotificationsEnabled((v) => !v)}
-                      className={`relative shrink-0 w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-focus/40 ${
-                        notificationsEnabled ? "bg-focus" : "bg-border-line"
+                      className={`relative shrink-0 w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none ${
+                        notificationsEnabled ? "bg-txt-primary" : "bg-border-line"
                       }`}
                     >
                       <span
-                        className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-transform duration-200 ${
+                        className={`absolute top-0.5 left-0.5 w-4 h-4 bg-bg-base rounded-full shadow-sm transition-transform duration-200 ${
                           notificationsEnabled ? "translate-x-4" : "translate-x-0"
                         }`}
                       />
@@ -179,7 +179,7 @@ export default function SettingsPage() {
 
               {/* Submit panel */}
               <div className="flex items-center justify-between pt-4 border-t border-border-line/60 gap-4">
-                <span className="text-[10px] text-txt-secondary">Pressing save commits changes immediately.</span>
+                <span className="text-[10px] text-txt-secondary font-sans">Pressing save commits changes immediately.</span>
                 <button
                   type="submit"
                   disabled={isSaving}
@@ -187,7 +187,7 @@ export default function SettingsPage() {
                 >
                   {isSaved ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-focus" />
+                      <Check className="w-3.5 h-3.5 text-bg-base" />
                       <span>Changes Saved</span>
                     </>
                   ) : isSaving ? (
@@ -204,14 +204,14 @@ export default function SettingsPage() {
           <div className="md:col-span-5 space-y-6">
             <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-5">
               <div className="flex items-center gap-2 pb-3 border-b border-border-line/60">
-                <CreditCard className="w-4 h-4 text-focus" />
-                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider">Subscription & Billing</span>
+                <CreditCard className="w-4 h-4 text-txt-secondary" />
+                <span className="text-xs font-bold text-txt-primary uppercase tracking-wider font-heading">Subscription & Billing</span>
               </div>
 
               <div className="space-y-4">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs text-txt-secondary font-semibold">Active Plan:</span>
-                  <span className="text-[9px] font-extrabold bg-focus/15 text-focus px-2 py-0.5 rounded-full uppercase tracking-wider font-mono">
+                  <span className="text-xs text-txt-secondary font-semibold font-sans">Active Plan:</span>
+                  <span className="text-[9px] font-extrabold bg-bg-base border border-border-line text-txt-primary px-2 py-0.5 rounded-full uppercase tracking-wider font-mono">
                     {profile?.subscription_tier === "pro"
                       ? "Focus Pro"
                       : profile?.subscription_tier === "team"
@@ -220,7 +220,7 @@ export default function SettingsPage() {
                   </span>
                 </div>
 
-                <div className="bg-bg-base border border-border-line rounded-lg p-4 text-[10px] text-txt-secondary leading-relaxed space-y-2">
+                <div className="bg-bg-base border border-border-line rounded-lg p-4 text-[10px] text-txt-secondary leading-relaxed space-y-2 font-sans">
                   <p className="font-semibold text-txt-primary">Explorer Plan Features:</p>
                   <ul className="list-disc pl-4 space-y-1">
                     <li>Set 1 goal at a time</li>
@@ -233,7 +233,7 @@ export default function SettingsPage() {
                 <button
                   onClick={handleUpgradeClick}
                   disabled={isPro}
-                  className="w-full py-2.5 bg-focus text-white font-semibold text-xs rounded-lg hover:bg-focus/90 transition-all cursor-pointer shadow-sm shadow-focus/25 flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full py-2.5 bg-txt-primary text-bg-base font-semibold text-xs rounded-lg hover:bg-txt-primary/95 transition-all cursor-pointer shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed border-none"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   {isPro ? "Plan Active" : "Upgrade to Focus Pro ($9/mo)"}
@@ -243,7 +243,7 @@ export default function SettingsPage() {
 
             {/* Appearance & Session Controls Card */}
             <div className="bg-card border border-border-line rounded-xl p-5 shadow-premium space-y-4">
-              <span className="text-xs font-bold text-txt-primary uppercase tracking-wider block border-b border-border-line/60 pb-2">
+              <span className="text-xs font-bold text-txt-primary uppercase tracking-wider block border-b border-border-line/60 pb-2 font-heading">
                 Appearance & Session
               </span>
 
@@ -253,7 +253,7 @@ export default function SettingsPage() {
                   onClick={toggleTheme}
                   className="w-full py-2.5 px-4 bg-bg-base border border-border-line rounded-lg text-txt-primary hover:bg-border-line transition-all flex items-center justify-between text-xs font-semibold cursor-pointer"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2 font-sans">
                     {theme === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
                     <span>Theme Appearance</span>
                   </span>
@@ -268,7 +268,7 @@ export default function SettingsPage() {
                   }}
                   className="w-full py-2.5 px-4 bg-bg-base border border-border-line rounded-lg text-missed hover:bg-missed/10 transition-all flex items-center justify-between text-xs font-semibold cursor-pointer"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2 font-sans">
                     <LogOut className="w-4 h-4" />
                     <span>Log Out Session</span>
                   </span>

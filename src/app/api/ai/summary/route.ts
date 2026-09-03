@@ -54,6 +54,21 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    // 2.5 Rate limit check (max 10 AI summary requests per user per calendar day)
+    const todayISO = new Date().toISOString().split("T")[0];
+    const { count: dailyReqCount, error: countErr } = await userClient
+      .from("ai_request_logs")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .gte("created_at", `${todayISO}T00:00:00.000Z`);
+
+    if (!countErr && typeof dailyReqCount === "number" && dailyReqCount >= 10) {
+      return NextResponse.json(
+        { error: "Daily AI request quota reached (10 requests/day). Please try again tomorrow." },
+        { status: 429 }
+      );
+    }
+
     // 3. Fetch user's active goal
     const { data: goal, error: goalError } = await userClient
       .from("goals")
@@ -207,6 +222,12 @@ export async function POST(req: NextRequest) {
     const summary = await generateCoachSummary(statsPayload, {
       title: goal.title,
       description: goal.description || "",
+    });
+
+    // Record request entry for daily rate-limiting
+    await userClient.from("ai_request_logs").insert({
+      user_id: user.id,
+      request_type: "summary",
     });
 
     return NextResponse.json(summary);

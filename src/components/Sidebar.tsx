@@ -34,7 +34,7 @@ export default function Sidebar() {
       {/* Profile Info */}
       <div className="p-5 border-b border-border-line">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-focus/25 text-focus flex items-center justify-center font-heading font-bold text-sm uppercase">
+          <div className="w-9 h-9 rounded-full bg-bg-base border border-border-line text-txt-primary flex items-center justify-center font-heading font-bold text-sm uppercase">
             {(profile?.name || user?.email || "ME").substring(0, 2)}
           </div>
           <div className="overflow-hidden">
@@ -47,17 +47,17 @@ export default function Sidebar() {
         {!loadingGoal && activeGoal ? (
           <div className="mt-4 bg-bg-base border border-border-line rounded-lg p-2.5 flex items-center justify-between text-[10px]">
             <div className="flex items-center gap-1.5 overflow-hidden text-txt-secondary font-medium">
-              <Sparkles className="w-3 h-3 text-focus shrink-0" />
+              <Sparkles className="w-3 h-3 text-txt-secondary shrink-0" />
               <span className="truncate" title={activeGoal.title}>{activeGoal.title}</span>
             </div>
-            <span className="text-focus font-bold font-mono">
+            <span className="text-txt-primary font-bold font-mono">
               {getDaysRemaining(activeGoal.target_date, profile?.timezone || "UTC")}d
             </span>
           </div>
         ) : !loadingGoal ? (
           <div className="mt-4 bg-bg-base border border-border-line rounded-lg p-2.5 flex flex-col gap-1 text-[10px]">
             <span className="text-txt-secondary font-medium">No active path</span>
-            <Link href="/dashboard" className="text-focus font-bold hover:underline flex items-center gap-0.5">
+            <Link href="/dashboard" className="text-txt-primary font-bold hover:underline flex items-center gap-0.5">
               Start focus path <ChevronRight className="w-3 h-3" />
             </Link>
           </div>
