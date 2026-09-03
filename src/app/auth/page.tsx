@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
+import { OnePathLogo } from "@/components/ui/OnePathLogo";
 import { Mail, Lock, User, Sparkles, ArrowRight, AlertCircle, Terminal, HelpCircle } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -127,7 +128,7 @@ export default function AuthPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-bg-base text-txt-primary">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-focus border-t-transparent rounded-full animate-spin" />
+          <div className="w-8 h-8 border-2 border-txt-primary border-t-transparent rounded-full animate-spin" />
           <span className="text-xs font-semibold tracking-wider text-txt-secondary uppercase">Hydrating Session...</span>
         </div>
       </div>
@@ -148,11 +149,11 @@ export default function AuthPage() {
         className="w-full max-w-md bg-card border border-border-line rounded-2xl p-6 md:p-8 shadow-premium space-y-6 relative"
       >
         {/* Brand Header */}
-        <div className="text-center space-y-2">
-          <span className="text-[10px] font-bold text-focus uppercase tracking-widest font-mono">Commitment Portal</span>
-          <h2 className="font-heading text-2xl font-extrabold text-txt-primary tracking-tight">
-            ONE PATH <span className="text-focus">/</span>
-          </h2>
+        <div className="text-center space-y-2 flex flex-col items-center">
+          <span className="text-[10px] font-bold text-txt-secondary uppercase tracking-widest font-mono">Commitment Portal</span>
+          <div className="py-1">
+            <OnePathLogo size={32} textSize="text-2xl" />
+          </div>
           <p className="text-xs text-txt-secondary">
             {isSignUp ? "Create your profile to start tracking." : "Enter your credentials to access your console."}
           </p>
@@ -160,8 +161,8 @@ export default function AuthPage() {
 
         {/* Demo Mode Alert Banner */}
         {isDemoMode && (
-          <div className="bg-focus/10 border border-focus/25 rounded-lg p-4 space-y-2 text-xs">
-            <div className="flex items-center gap-2 text-focus font-bold">
+          <div className="bg-bg-base border border-border-line rounded-lg p-4 space-y-2 text-xs">
+            <div className="flex items-center gap-2 text-txt-primary font-bold">
               <Terminal className="w-4 h-4" />
               <span>Demo Sandbox Mode Active</span>
             </div>
@@ -170,7 +171,7 @@ export default function AuthPage() {
             </p>
             <button
               onClick={handleDemoAccess}
-              className="w-full py-2 bg-focus text-white font-semibold rounded hover:bg-focus/90 transition-all cursor-pointer shadow-sm text-[10px] uppercase tracking-wider"
+              className="w-full py-2 bg-txt-primary text-bg-base font-semibold rounded hover:bg-txt-primary/95 transition-all cursor-pointer shadow-sm text-[10px] uppercase tracking-wider"
             >
               Enter Demo Console Sandbox
             </button>
@@ -183,7 +184,7 @@ export default function AuthPage() {
             
             {/* Success Alerts */}
             {successMsg && (
-              <div className="bg-focus/10 border border-focus/20 text-focus rounded-lg p-3 text-xs flex items-start gap-2">
+              <div className="bg-bg-base border border-border-line text-txt-primary rounded-lg p-3 text-xs flex items-start gap-2">
                 <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">{successMsg}</p>
               </div>
@@ -216,7 +217,7 @@ export default function AuthPage() {
                       onChange={(e) => setName(e.target.value)}
                       required={isSignUp}
                       placeholder="Maya Carter"
-                      className="w-full pl-9 pr-4 py-2.5 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
+                      className="w-full pl-9 pr-4 py-2.5 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs font-semibold"
                     />
                   </div>
                 </motion.div>
@@ -234,7 +235,7 @@ export default function AuthPage() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   placeholder="explorer@onepath.com"
-                  className="w-full pl-9 pr-4 py-2.5 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
+                  className="w-full pl-9 pr-4 py-2.5 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs font-semibold"
                 />
               </div>
             </div>
@@ -250,7 +251,7 @@ export default function AuthPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   placeholder="••••••••"
-                  className="w-full pl-9 pr-4 py-2.5 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-focus text-xs font-semibold"
+                  className="w-full pl-9 pr-4 py-2.5 bg-bg-base border border-border-line rounded-lg text-txt-primary focus:outline-none focus:border-txt-primary text-xs font-semibold"
                 />
               </div>
             </div>
@@ -282,7 +283,7 @@ export default function AuthPage() {
                 setAuthError(null);
                 setSuccessMsg(null);
               }}
-              className="text-[11px] font-semibold text-txt-secondary hover:text-focus cursor-pointer transition-all"
+              className="text-[11px] font-semibold text-txt-secondary hover:text-txt-primary cursor-pointer transition-all"
             >
               {isSignUp ? "Already have an account? Sign In" : "Don't have an account yet? Create one"}
             </button>
