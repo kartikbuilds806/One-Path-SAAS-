@@ -375,12 +375,16 @@ export default function Accountability() {
 
   const handleAcceptInvite = async (partnershipId: string) => {
     try {
-      const { error } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("partnerships")
         .update({ status: "active" })
-        .eq("id", partnershipId);
+        .eq("id", partnershipId)
+        .select();
 
       if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("Unable to accept invite. Action blocked or record not found.");
+      }
       toast.success("Pairing request accepted!");
       await fetchConnections();
     } catch (err: any) {
@@ -390,12 +394,16 @@ export default function Accountability() {
 
   const handleRejectInvite = async (partnershipId: string) => {
     try {
-      const { error } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("partnerships")
         .update({ status: "rejected" })
-        .eq("id", partnershipId);
+        .eq("id", partnershipId)
+        .select();
 
       if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("Unable to reject invite. Action blocked or record not found.");
+      }
       toast.success("Pairing request rejected.");
       await fetchConnections();
     } catch (err: any) {
@@ -408,12 +416,17 @@ export default function Accountability() {
     if (!window.confirm("Are you sure you want to disconnect from this partner?")) return;
 
     try {
-      const { error } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("partnerships")
         .delete()
-        .eq("id", activePartnership.id);
+        .eq("id", activePartnership.id)
+        .select();
 
       if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("Unable to disconnect partner. Action blocked by security permissions or record not found.");
+      }
+
       toast.success("Disconnected from partner.");
       await fetchConnections();
     } catch (err: any) {

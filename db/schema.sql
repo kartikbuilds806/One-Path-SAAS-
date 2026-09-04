@@ -179,6 +179,10 @@ CREATE POLICY "Users can update their own partnerships"
         OR (auth.uid() = sender_id AND status != 'active')
     );
 
+CREATE POLICY "Users can delete their own partnerships" 
+    ON public.partnerships FOR DELETE 
+    USING (auth.uid() = sender_id OR auth.uid() = receiver_id);
+
 -- 5. PARTNER NUDGE LOGS TABLE
 CREATE TABLE IF NOT EXISTS public.partner_nudge_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
