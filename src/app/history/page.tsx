@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
+import { useRouter } from "next/navigation";
 import { History, CheckCircle2, AlertTriangle, Calendar, Flame, Activity } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
@@ -22,9 +23,18 @@ interface ArchiveGoal {
 }
 
 export default function GoalHistory() {
-  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const { user, loading: authLoading, isDemoMode } = useAuth();
   const [archives, setArchives] = useState<ArchiveGoal[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Layer 3 Client Security Guard
+  useEffect(() => {
+    if (!authLoading && !user && !isDemoMode) {
+      console.warn("[Client Security Guard] Unauthenticated session on /history. Redirecting to /auth...");
+      router.replace("/auth");
+    }
+  }, [user, authLoading, isDemoMode, router]);
 
   const fetchHistory = async () => {
     if (!user) return;
@@ -136,14 +146,14 @@ export default function GoalHistory() {
     }
   }, [user, authLoading]);
 
-  if (authLoading || loading) {
+  if (authLoading || (!user && !isDemoMode) || loading) {
     return (
       <div className="flex bg-bg-base min-h-screen text-txt-primary">
         <Sidebar />
         <main className="flex-1 flex items-center justify-center">
-          <div className="flex flex-col items-center gap-3">
+          <div className="flex flex-col items-center gap-3 font-mono text-xs text-txt-secondary">
             <div className="w-8 h-8 border-2 border-txt-primary border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs font-semibold tracking-wider text-txt-secondary uppercase font-mono">Hydrating Archives...</span>
+            <span>Verifying Security Clearance...</span>
           </div>
         </main>
       </div>

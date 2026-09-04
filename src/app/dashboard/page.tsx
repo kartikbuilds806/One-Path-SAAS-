@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Flame, Activity, Calendar, Clock, Plus, LogOut, CheckCircle2, ChevronRight, X, HelpCircle, AlertTriangle, Share2 } from "lucide-react";
 import canvasConfetti from "canvas-confetti";
@@ -53,7 +54,8 @@ interface Goal {
 }
 
 export default function Dashboard() {
-  const { user, profile, loading: authLoading, refreshActiveGoal } = useAuth();
+  const router = useRouter();
+  const { user, profile, loading: authLoading, isDemoMode, refreshActiveGoal } = useAuth();
 
   const [goal, setGoal] = useState<Goal | null>(null);
   const [logs, setLogs] = useState<DayLog[]>([]);
@@ -206,6 +208,14 @@ export default function Dashboard() {
       cleanupSync();
     };
   }, [user, authLoading]);
+
+  // Layer 3 Client Security Guard
+  useEffect(() => {
+    if (!authLoading && !user && !isDemoMode) {
+      console.warn("[Client Security Guard] Unauthenticated session on /dashboard. Redirecting to /auth...");
+      router.replace("/auth");
+    }
+  }, [user, authLoading, isDemoMode, router]);
 
   // Compute metrics
   const totalLogged = logs.filter((l) => l.status !== "empty").length;
@@ -693,14 +703,14 @@ export default function Dashboard() {
   const isStep2Valid = selectedDurationOption === "custom" ? (customDays.trim() !== "" && !getDurationError()) : true;
   const isStep3Valid = pillars.length >= 1 && pillars.length <= 5 && pillars.every(p => p.trim() !== "");
 
-  if (authLoading || loadingGoal) {
+  if (authLoading || (!user && !isDemoMode) || loadingGoal) {
     return (
       <div className="flex bg-bg-base min-h-screen text-txt-primary">
         <Sidebar />
         <main className="flex-1 flex items-center justify-center">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-8 h-8 border-2 border-focus border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs font-semibold tracking-wider text-txt-secondary uppercase">Syncing Dashboard Console...</span>
+          <div className="flex flex-col items-center gap-3 font-mono text-xs text-txt-secondary">
+            <div className="w-8 h-8 border-2 border-txt-primary border-t-transparent rounded-full animate-spin" />
+            <span>Verifying Security Clearance...</span>
           </div>
         </main>
       </div>

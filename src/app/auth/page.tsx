@@ -60,20 +60,28 @@ export default function AuthPage() {
     }
 
     try {
+      const trimmedEmail = email.trim();
+      const trimmedName = name.trim();
+
       if (isSignUp) {
-        console.log("AuthPage: Initiating supabase.auth.signUp() for email:", email);
+        console.log("AuthPage: Initiating supabase.auth.signUp() for email:", trimmedEmail);
         const { data, error } = await supabase.auth.signUp({
-          email,
+          email: trimmedEmail,
           password,
           options: {
             data: {
-              name: name || "New Explorer",
+              name: trimmedName || "New Explorer",
             },
           },
         });
 
         if (error) {
-          console.error("AuthPage: signUp returned error:", error);
+          console.error("AuthPage: signUp returned error object:");
+          console.error("- Message:", error.message);
+          console.error("- Status:", error.status);
+          console.error("- Code:", error.code);
+          console.error("- Name:", error.name);
+          console.error("- Full Error Details:", JSON.stringify(error, null, 2));
           throw error;
         }
         console.log("AuthPage: signUp succeeded. data:", data);
@@ -83,36 +91,40 @@ export default function AuthPage() {
           window.location.href = "/dashboard";
           return;
         }
-        
+
+        // Check if user already exists (identities array is empty in Supabase when user exists with email enumeration protection)
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          console.log("AuthPage: User identities array is empty. User already exists in Supabase Auth.");
+          setAuthError("An account with this email already exists. Please sign in instead.");
+          return;
+        }
+
         // Show check email success alert
-        setSuccessMsg("Registration successful! Please check your email for a confirmation link.");
+        setSuccessMsg("Registration successful! Please check your email for a confirmation link or sign in.");
         // Reset inputs
         setEmail("");
         setPassword("");
         setName("");
       } else {
-        const rawEmail = email;
-        const trimmedEmail = email.trim();
         console.log("AuthPage: Login Submit Triggered");
-        console.log("- Raw email:", JSON.stringify(rawEmail));
+        console.log("- Raw email:", JSON.stringify(email));
         console.log("- Trimmed email:", JSON.stringify(trimmedEmail));
-        console.log("- signInWithPassword payload keys:", JSON.stringify({ email: trimmedEmail }));
 
         const { data, error } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,
           password,
         });
 
-        console.log("AuthPage: signInWithPassword response keys:", JSON.stringify(Object.keys({ data, error })));
         if (error) {
           console.error("AuthPage: signInWithPassword returned error object:");
           console.error("- Message:", error.message);
           console.error("- Status:", error.status);
+          console.error("- Code:", error.code);
           console.error("- Name:", error.name);
           console.error("- Full Error Details:", JSON.stringify(error, null, 2));
           throw error;
         }
-        
+
         console.log("AuthPage: signInWithPassword succeeded. Session data keys:", JSON.stringify(Object.keys(data)));
         window.location.href = "/dashboard";
       }
@@ -129,6 +141,16 @@ export default function AuthPage() {
           msg = err.error_description;
         } else if (typeof err.msg === "string" && err.msg.trim() !== "{}" && err.msg.trim() !== "") {
           msg = err.msg;
+        } else if (typeof err.details === "string" && err.details.trim() !== "") {
+          msg = err.details;
+        }
+
+        if (err.code === "user_already_exists") {
+          msg = "An account with this email already exists. Please sign in instead.";
+        } else if (err.code === "weak_password") {
+          msg = "Password is too weak. Please use at least 6 characters.";
+        } else if (err.code === "over_email_send_rate_limit") {
+          msg = "Too many sign up attempts. Please wait a few minutes before trying again.";
         }
       }
 
